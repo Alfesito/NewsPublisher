@@ -48,6 +48,7 @@ A partir del dossier:
 - Redacta el informe completo en español natural, claro, profesional y humanizado.
 - Selecciona normalmente entre 10 y 15 acontecimientos, sin imponer cuotas artificiales por sección.
 - Incluye la ventana temporal exacta y todas las secciones especificadas en `report-format.md`.
+- Desarrolla un único «Acontecimiento destacado» en profundidad y no lo repitas en las secciones.
 - Conserva enlaces directos a las publicaciones originales.
 - Añade las imágenes conforme a `quality-and-html.md`.
 - No conviertas el informe en una sucesión de resúmenes de artículos.
@@ -73,6 +74,7 @@ Si no se puede ejecutar la revisión independiente, indícalo en la respuesta de
 ### 5. Generar y entregar el HTML
 
 - Guarda el informe como un único HTML autocontenido, con nombre `YYYY-MM-DD-summary.html`, usando la fecha del informe en `Europe/Madrid`.
+- Incluye un apartado oculto con todos los IDs de las noticias utilizadas para el análisis del corpus descargado (campo `id` de los artículos efectivamente analizados en la ventana), según `quality-and-html.md`.
 - Respeta los requisitos de `quality-and-html.md`.
 - Devuelve la ruta o enlace al fichero generado y un resumen breve de cobertura y revisión.
 

@@ -46,7 +46,7 @@ Cada artículo puede contener:
 - `hash` — campo auxiliar.
 - `scraped_at` — fecha de recopilación; no sustituye a `date`.
 
-Para el análisis editorial utiliza principalmente título, subtítulo, cuerpo, etiquetas, medio y fecha de publicación. Conserva `id` y `url` para poder rastrear las evidencias.
+Para el análisis editorial utiliza principalmente título, subtítulo, cuerpo, etiquetas, medio y fecha de publicación. Conserva `id` y `url` para poder rastrear las evidencias. Conserva también la lista completa de `id` de los artículos efectivamente analizados dentro de la ventana, porque debe incluirse en el bloque oculto de trazabilidad del HTML.
 
 ## Reglas de recuperación
 

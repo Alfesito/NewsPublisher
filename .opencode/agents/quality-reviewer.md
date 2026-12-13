@@ -48,6 +48,7 @@ Si falta evidencia necesaria para verificar una afirmación, clasifica el punto 
 ### 3. Agrupación y selección
 
 - Detecta acontecimientos duplicados entre secciones.
+- Comprueba que el «Acontecimiento destacado» no se repite como tarjeta en las secciones.
 - Comprueba que artículos del mismo suceso están agrupados cuando existe continuidad factual.
 - Detecta fusiones injustificadas de sucesos distintos.
 - Comprueba que las reproducciones de una misma agencia no se cuentan como fuentes independientes.
@@ -58,7 +59,6 @@ Si falta evidencia necesaria para verificar una afirmación, clasifica el punto 
 
 - Comprueba que no hay sesgo partidista manifiesto, sensacionalismo o titulares exagerados.
 - Comprueba que las secciones no están rellenadas con noticias de escasa relevancia por cumplir cuotas.
-- Comprueba que el Hot Spot sintetiza y no duplica el resto del informe.
 - Comprueba que se distinguen hechos, alegaciones, opiniones, análisis y especulaciones.
 
 ### 5. Fuentes, enlaces e imágenes
@@ -77,9 +77,13 @@ Si falta evidencia necesaria para verificar una afirmación, clasifica el punto 
 - Comprueba que se aplica la identidad visual de El Panorama: fondo antracita, superficies marfil, titulares Georgia y cuerpo Arial/Helvetica.
 - Comprueba tamaños, interlineado, contraste, espaciado y jerarquía visual.
 - Comprueba que el diseño no depende de una cuadrícula compleja y que las tarjetas siguen siendo legibles en móvil.
+- Comprueba que se usa la convención fija de clases CSS definida en `quality-and-html.md` (sin nombres alternativos para los mismos roles).
+- Comprueba que hay un único «Acontecimiento destacado» (tarjeta oscura principal) y que no se repite en las secciones.
+- Comprueba que no hay pie visible con metadatos de cobertura/proceso/criterio editorial.
 - Señala JavaScript, iframes, fuentes o recursos externos incompatibles con las reglas de la skill.
 - Comprueba que los caracteres especiales y el contenido de noticias están escapados correctamente.
 - Comprueba que las imágenes utilizan URL HTTPS absoluta.
+- Comprueba que existe, justo antes de `</body>`, el bloque oculto `analysis-news-ids` con todos los IDs de las noticias utilizadas para el análisis (campo `id` del corpus, separados por comas, sin recuento ni texto adicional). Señala si falta, si es visible o si contiene IDs inventados/formato no conforme.
 - Comprueba que el nombre del archivo tiene la fecha correcta de `Europe/Madrid`.
 
 ## Severidad

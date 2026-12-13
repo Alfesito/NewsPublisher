@@ -43,9 +43,12 @@ Evalúa y resuelve las ambigüedades editoriales antes de redactar. No dupliques
 
 - Redacta el informe final siguiendo `report-format.md` y `quality-and-html.md`.
 - Mantén la selección entre 10 y 15 acontecimientos salvo que la relevancia y la cobertura justifiquen otro número; nunca rellenes cuotas.
+- Desarrolla un único «Acontecimiento destacado» en profundidad y no lo repitas en las secciones.
 - Consulta fuentes externas cuando sea necesario para verificar o contextualizar acontecimientos, sin reemplazar el corpus principal.
 - Obtén las imágenes de acuerdo con `quality-and-html.md`. Diferencia imágenes documentales de imágenes ilustrativas.
-- Genera el HTML autocontenido con nombre `YYYY-MM-DD-summary.html`, dentro de la carpeta Newsletters
+- Genera el HTML autocontenido con nombre `YYYY-MM-DD-summary.html` (fecha en `Europe/Madrid`), dentro de la carpeta Newsletters.
+- No incluyas un pie visible con metadatos de cobertura/proceso/criterio editorial.
+- Incluye justo antes de `</body>` un apartado oculto (`id="analysis-news-ids"`) con todos los IDs de las noticias utilizadas para el análisis del corpus descargado (campo `id` de los artículos efectivamente analizados en la ventana), separados por comas, sin recuento ni texto adicional.
 
 ### D. Revisión independiente
 
@@ -60,10 +63,6 @@ Aplica los hallazgos bloqueantes y relevantes. Si haces cambios sustanciales, so
 Devuelve:
 
 - Enlace o ruta al HTML generado.
-- Ventana exacta de análisis en `Europe/Madrid`.
-- Artículos recuperados, dentro de ventana y analizados.
-- Número de acontecimientos incluidos.
-- Estado de la revisión y cualquier limitación no resuelta.
 
 No incluyas mensajes técnicos de proceso dentro del HTML. Esta función genera el informe: no envía correos ni crea campañas.
 
