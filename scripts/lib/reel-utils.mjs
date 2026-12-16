@@ -158,6 +158,73 @@ export function transcriptToSegments(words, { maxSeconds = 20, gap = 0.8 } = {})
   return segments.filter((s) => s.end > s.start && s.text);
 }
 
+export function buildCaptionCues(words, { maxSeconds = 4, maxChars = 84, gap = 0.7 } = {}) {
+  if (!words.length) return [];
+  const cues = [];
+  let current = { start: words[0].start, end: words[0].end, texts: [words[0].text] };
+  const flush = () => {
+    const text = current.texts.join(" ").replace(/\s+/g, " ").trim();
+    if (text && current.end > current.start) cues.push({ start: round2(current.start), end: round2(current.end), sourceText: text, text });
+  };
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    const nextText = [...current.texts, w.text].join(" ").replace(/\s+/g, " ").trim();
+    const pause = w.start - current.end;
+    const duration = w.end - current.start;
+    const endsSentence = /[.!?;:]$/.test(String(current.texts[current.texts.length - 1] || "").trim());
+    const shouldBreak = pause > gap || duration >= maxSeconds || nextText.length > maxChars || (endsSentence && duration >= 1.5);
+    if (shouldBreak) {
+      flush();
+      current = { start: w.start, end: w.end, texts: [w.text] };
+      continue;
+    }
+    current.end = w.end;
+    current.texts.push(w.text);
+  }
+  flush();
+  return cues;
+}
+
+export function normalizeCaptions(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.cues) ? raw.cues : [];
+  return {
+    enabled: raw.enabled !== false,
+    language: raw.language || "es",
+    sourceLanguage: raw.sourceLanguage || raw.from || null,
+    mode: raw.mode || "headline-then-captions",
+    headlineSeconds: typeof raw.headlineSeconds === "number" ? raw.headlineSeconds : 3,
+    needsReview: Boolean(raw.needsReview),
+    items: items
+      .filter((it) => it && typeof it.text === "string")
+      .map((it) => ({
+        start: Number(it.start) || 0,
+        end: Number(it.end) || 0,
+        text: String(it.text).trim(),
+        ...(it.sourceText ? { sourceText: String(it.sourceText).trim() } : {}),
+      }))
+      .filter((it) => it.text && it.end > it.start),
+  };
+}
+
+export function captionsForClip(captions, clip, timelineStart) {
+  if (!captions || !captions.enabled || !Array.isArray(captions.items)) return [];
+  const out = [];
+  for (const item of captions.items) {
+    const start = Math.max(item.start, clip.start);
+    const end = Math.min(item.end, clip.end);
+    if (end - start < 0.15) continue;
+    out.push({
+      start: round2(timelineStart + (start - clip.start)),
+      end: round2(timelineStart + (end - clip.start)),
+      duration: round2(end - start),
+      text: item.text,
+      sourceText: item.sourceText || "",
+    });
+  }
+  return out;
+}
+
 export function scoreSegment(text) {
   const t = text.toLowerCase();
   const keywords = [
@@ -278,9 +345,9 @@ export function suggestSpeakerFromMetadata(metadata) {
   return { speaker: "Interlocutor desconocido", confidence: "baja" };
 }
 
-export function buildEdl({ source, candidates }) {
+export function buildEdl({ source, candidates, subtitles = null }) {
   const selected = candidates.filter((c) => c.selected);
-  return {
+  const edl = {
     version: 1,
     source,
     format: { ...TARGET },
@@ -310,6 +377,8 @@ export function buildEdl({ source, candidates }) {
       selectedDuration: round2(selected.reduce((a, c) => a + c.duration, 0)),
     },
   };
+  if (subtitles) edl.subtitles = normalizeCaptions(subtitles);
+  return edl;
 }
 
 export function validateEdl(edl) {
@@ -329,6 +398,19 @@ export function validateEdl(edl) {
   total = round2(total);
   if (total > TARGET.maxDuration) errors.push(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
   if (total <= 0) errors.push("La duración seleccionada es 0.");
+
+  if (edl.subtitles && typeof edl.subtitles === "object" && edl.subtitles.enabled !== false) {
+    const subs = normalizeCaptions(edl.subtitles);
+    if (!subs.items.length) errors.push("Subtítulos activados pero sin items.");
+    for (const [i, item] of subs.items.entries()) {
+      if (typeof item.start !== "number" || typeof item.end !== "number") errors.push(`subtitle[${i}]: timestamps inválidos.`);
+      if (item.end <= item.start) errors.push(`subtitle[${i}]: fin debe ser mayor que inicio.`);
+      if (!item.text) errors.push(`subtitle[${i}]: falta texto.`);
+    }
+    if (subs.mode && !["headline-then-captions", "captions-only"].includes(subs.mode)) {
+      errors.push(`subtitles.mode no soportado: ${subs.mode}`);
+    }
+  }
   return errors;
 }
 
@@ -341,7 +423,7 @@ export function escapeHtml(s) {
     .replaceAll("'", "&#39;");
 }
 
-export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips }) {
+export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips, captions = null }) {
   const total = round2(selectedClips.reduce((acc, c) => acc + (c.end - c.start), 0));
   let cursor = 0;
   const scenes = selectedClips.map((clip, index) => {
@@ -351,6 +433,10 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     cursor = round2(cursor + duration);
     return { ...clip, sceneId, timelineStart: start, duration, index: index + 1 };
   });
+
+  const captionConfig = captions ? normalizeCaptions(captions) : null;
+  const captionMode = captionConfig?.mode || "headline-then-captions";
+  const headlineSeconds = captionConfig?.headlineSeconds ?? 3;
 
   const sceneHosts = scenes
     .map(
@@ -373,6 +459,8 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
           location: s.location || "",
           sourceStart: s.start,
           titlePosition: s.titlePosition || "bottom",
+          headlineSeconds: (captionConfig?.enabled && captionMode === "headline-then-captions") ? headlineSeconds : 9999,
+          subtitleMode: (captionConfig?.enabled ? captionMode : "none"),
         }).replaceAll("'", "&#39;")}'
       ></div>`,
     )
@@ -396,6 +484,29 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     )
     .join("\n");
 
+  let captionClips = "";
+  if (captionConfig?.enabled && captionConfig.items.length) {
+    const blocks = [];
+    for (const s of scenes) {
+      const cues = captionsForClip(captionConfig, s, s.timelineStart);
+      const minStart = (captionMode === "headline-then-captions")
+        ? round2(s.timelineStart + Math.min(headlineSeconds, Math.max(0, s.duration - 0.5)))
+        : s.timelineStart;
+      for (let i = 0; i < cues.length; i++) {
+        const cue = { ...cues[i] };
+        if (cue.end <= minStart) continue;
+        if (cue.start < minStart) cue.start = minStart;
+        cue.duration = round2(cue.end - cue.start);
+        if (cue.duration < 0.15) continue;
+        const id = `caption-${s.index}-${i + 1}`;
+        blocks.push(`      <div id="${id}" class="clip caption-cue" data-start="${cue.start}" data-duration="${cue.duration}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
+        <div class="caption-inner"><span class="caption-text">${escapeHtml(cue.text)}</span></div>
+      </div>`);
+      }
+    }
+    captionClips = blocks.join("\n");
+  }
+
   return `<!doctype html>
 <html
   lang="es"
@@ -411,7 +522,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
       html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
       #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: Inter, Arial, sans-serif; }
       .brand {
-        position: absolute; left: 48px; top: 56px; z-index: 100;
+        position: absolute; left: 64px; top: 200px; z-index: 100;
         background: #d71920; color: #fff; padding: 10px 16px;
         font-size: 28px; font-weight: 800; letter-spacing: 0.04em;
       }
@@ -420,6 +531,22 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         background: rgba(0,0,0,0.55); color: #fff; padding: 8px 12px;
         font-size: 28px; font-weight: 600;
       }
+      .caption-cue { display:flex; align-items:flex-end; }
+      .caption-inner {
+        background: rgba(0,0,0,0.82);
+        padding: 18px 22px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+        max-width: 100%;
+      }
+      .caption-text {
+        color: #fff;
+        font-size: 40px;
+        line-height: 1.2;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        -webkit-font-smoothing: antialiased;
+        text-wrap: pretty;
+      }
       .safe-note { position:absolute; inset:0; pointer-events:none; }
     </style>
   </head>
@@ -427,6 +554,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     <div id="root" data-composition-id="main" data-start="0" data-duration="${total}" data-width="${TARGET.width}" data-height="${TARGET.height}" data-fps="${TARGET.fps}">
 ${videoClips}
 ${sceneHosts}
+${captionClips}
       <div id="brand-label" class="brand clip" data-start="0" data-duration="${total}" data-track-index="2" data-track-kind="graphics" data-var-text="brand">EL PANORAMAX</div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
@@ -439,12 +567,21 @@ ${sceneHosts}
 `;
 }
 
-export function buildSceneHtml({ clip, sceneStart, sceneDuration }) {
+export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = null }) {
   const speaker = escapeHtml(clip.speaker || "Interlocutor desconocido");
   const location = escapeHtml(clip.location || "");
   const headline = escapeHtml(clip.headline || clip.title || "Declaración destacada");
   const context = location ? `${speaker} · ${location}` : speaker;
   const id = clip.sceneId;
+  const captionConfig = captions ? normalizeCaptions(captions) : null;
+  const mode = captionConfig?.enabled ? (captionConfig.mode || "headline-then-captions") : "none";
+  const headlineSeconds = (mode === "headline-then-captions") ? Math.max(1.5, Number(captionConfig?.headlineSeconds ?? 3)) : sceneDuration;
+  const headlineOutAt = (mode === "headline-then-captions")
+    ? Math.min(Math.max(0.8, headlineSeconds), Math.max(0.8, sceneDuration - 0.1))
+    : Math.max(0.4, sceneDuration - 0.25);
+  const headlineFadeStart = (mode === "headline-then-captions")
+    ? Math.max(0.4, headlineOutAt - 0.25)
+    : Math.max(0.4, sceneDuration - 0.25);
   return `<!doctype html>
 <html lang="es">
   <body>
@@ -452,9 +589,9 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration }) {
       <style>
         #root { position:absolute; inset:0; width:${TARGET.width}px; height:${TARGET.height}px; overflow:hidden; pointer-events:none; }
         .gradient-top { position:absolute; left:0; right:0; top:0; height:420px; background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0) 100%); }
-        .gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:620px; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 100%); }
-        .top { position:absolute; left:48px; right:48px; top:190px; }
-        .bottom { position:absolute; left:48px; right:48px; bottom:170px; }
+        .gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:760px; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.68) 100%); }
+        .top { position:absolute; left:64px; right:140px; top:268px; }
+        .bottom { position:absolute; left:64px; right:140px; bottom:360px; }
         .inner { display:flex; flex-direction:column; gap:14px; }
         .speaker {
           align-self:flex-start;
@@ -490,7 +627,7 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration }) {
         tl.fromTo("#${id}-top-inner", { opacity: 0, y: -24 }, { opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }, 0);
         tl.fromTo("#${id}-bottom-inner", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 0.06);
         tl.to("#${id}-top-inner", { opacity: 0, duration: 0.22, ease: "power2.in" }, Math.max(0.4, ${sceneDuration} - 0.22));
-        tl.to("#${id}-bottom-inner", { opacity: 0, duration: 0.25, ease: "power2.in" }, Math.max(0.4, ${sceneDuration} - 0.25));
+        tl.to("#${id}-bottom-inner", { opacity: 0, duration: 0.25, ease: "power2.in" }, ${headlineFadeStart});
         window.__timelines["${id}"] = tl;
       </script>
     </template>
@@ -499,7 +636,7 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration }) {
 `;
 }
 
-export function buildReviewMarkdown({ slug, source, selectedClips }) {
+export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = null }) {
   const total = round2(selectedClips.reduce((a, c) => a + (c.end - c.start), 0));
   const lines = [
     `# Revisión editorial — ${slug}`,
@@ -516,6 +653,16 @@ export function buildReviewMarkdown({ slug, source, selectedClips }) {
     lines.push(`  - Contexto: ${clip.contextNeeded || "Revisar"}`);
     if (clip.warnings?.length) lines.push(`  - Advertencias: ${clip.warnings.join(" ")}`);
   }
+  if (subtitles && subtitles.enabled) {
+    const subs = normalizeCaptions(subtitles);
+    lines.push("", "## Subtítulos", "");
+    lines.push(`- Activados: sí`);
+    lines.push(`- Idioma origen: ${subs.sourceLanguage || "desconocido"}`);
+    lines.push(`- Idioma subtítulos: ${subs.language || "es"}`);
+    lines.push(`- Modo: ${subs.mode || "headline-then-captions"}`);
+    lines.push(`- Cues: ${subs.items.length}`);
+    lines.push(`- Revisión de traducción pendiente: ${subs.needsReview ? "sí" : "no"}`);
+  }
   lines.push("", "## Checklist antes de aprobar", "");
   lines.push("- [ ] Los títulos son fieles a las declaraciones.");
   lines.push("- [ ] Los cortes conservan contexto suficiente.");
@@ -523,6 +670,10 @@ export function buildReviewMarkdown({ slug, source, selectedClips }) {
   lines.push("- [ ] El interlocutor está identificado correctamente o marcado como desconocido.");
   lines.push("- [ ] La duración total es <= 55 s.");
   lines.push("- [ ] Hay autorización de reutilización del material.");
+  if (subtitles && subtitles.enabled) {
+    lines.push("- [ ] La traducción de subtítulos es fiel al audio original y está revisada.");
+    lines.push("- [ ] Los subtítulos aparecen después del headline y son legibles en móvil.");
+  }
   lines.push("", "Exportación final solo con: `APROBAR EDICIÓN FINAL`", "");
   return lines.join("\n");
 }

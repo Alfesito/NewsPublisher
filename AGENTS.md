@@ -17,12 +17,13 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 ## Flujo
 
 1. **Ingesta**: archivo local o URL de YouTube manual (`yt-dlp`).
-2. **Análisis**: `ffprobe` + `ffmpeg` + transcripción con Whisper en español.
-3. **Selección**: propuesta editorial con timestamps, título, interlocutor y advertencias.
-4. **EDL**: `edit-decision-list.json` es la fuente de verdad editorial.
-5. **Composición**: proyecto HyperFrames vertical 1080x1920, 30 fps.
-6. **Revisión humana**: preview y edición manual.
-7. **Exportación**: solo tras aprobación explícita `APROBAR EDICIÓN FINAL`.
+2. **Análisis**: `ffprobe` + `ffmpeg` + transcripción con Whisper (`--language es|auto|...`).
+3. **Subtítulos (opcional)**: si el audio no está en español, generar `captions.es.json`, traducir/revisar y activar en la EDL.
+4. **Selección**: propuesta editorial con timestamps, título, interlocutor y advertencias.
+5. **EDL**: `edit-decision-list.json` es la fuente de verdad editorial.
+6. **Composición**: proyecto HyperFrames vertical 1080x1920, 30 fps.
+7. **Revisión humana**: preview y edición manual.
+8. **Exportación**: solo tras aprobación explícita `APROBAR EDICIÓN FINAL`.
 
 ## Comandos principales
 
@@ -30,7 +31,8 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 node scripts/reel.mjs doctor
 node scripts/reel.mjs ingest --slug noticia-001 --url "https://..."
 node scripts/reel.mjs ingest --slug noticia-001 --file /ruta/video.mp4
-node scripts/reel.mjs analyze --slug noticia-001
+node scripts/reel.mjs analyze --slug noticia-001 [--language es|auto|en|...]
+node scripts/reel.mjs captions --slug noticia-001 --from en --headline-seconds 3
 node scripts/reel.mjs select --slug noticia-001
 node scripts/reel.mjs compose --slug noticia-001
 node scripts/reel.mjs preview --slug noticia-001

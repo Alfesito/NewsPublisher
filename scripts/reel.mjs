@@ -7,12 +7,15 @@ import {
   TARGET,
   assertSafeSlug,
   buildCandidates,
+  buildCaptionCues,
   buildCompositionHtml,
   buildEdl,
   buildReviewMarkdown,
   buildSceneHtml,
+  captionsForClip,
   ensureDir,
   exists,
+  normalizeCaptions,
   normalizeTranscript,
   nowIso,
   parseArgs,
@@ -35,7 +38,8 @@ function usage() {
   node scripts/reel.mjs doctor
   node scripts/reel.mjs ingest --slug <slug> --url <youtube-url> [--brief texto] [--force]
   node scripts/reel.mjs ingest --slug <slug> --file <ruta-video> [--brief texto] [--force]
-  node scripts/reel.mjs analyze --slug <slug> [--force]
+  node scripts/reel.mjs analyze --slug <slug> [--language es|auto|en|...] [--force]
+  node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode headline-then-captions] [--headline-seconds 3] [--force]
   node scripts/reel.mjs select --slug <slug> [--force]
   node scripts/reel.mjs compose --slug <slug> [--force]
   node scripts/reel.mjs preview --slug <slug>
@@ -44,7 +48,8 @@ function usage() {
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
 - Los comandos no sobrescriben artefactos manuales salvo --force.
-- La exportación final requiere aprobación explícita.`);
+- La exportación final requiere aprobación explícita.
+- Para audio en otro idioma: analyze con --language auto (o idioma origen), luego captions para generar cues en español y revisarlos.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -110,6 +115,7 @@ function pathsFor(slug) {
     work,
     analysisJson: path.join(work, "analysis.json"),
     transcriptJson: path.join(work, "transcript.json"),
+    captionsJson: path.join(work, "captions.es.json"),
     candidatesJson: path.join(work, "candidates.json"),
     edlJson: path.join(work, "edit-decision-list.json"),
     reviewMd: path.join(work, "REVIEW.md"),
@@ -324,6 +330,7 @@ function cmdAnalyze(args) {
   ensureBaseDirs(p);
   if (!exists(p.sourceMp4)) throw new Error(`No existe la fuente: ${p.sourceMp4}. Ejecuta ingest primero.`);
   const force = Boolean(args.force);
+  const language = String(args.language || "es");
 
   const probe = ffprobeJson(p.sourceMp4);
   const video = (probe.streams || []).find((s) => s.codec_type === "video") || {};
@@ -344,6 +351,7 @@ function cmdAnalyze(args) {
     sampleRate: audio.sample_rate ? Number(audio.sample_rate) : null,
     bitRate: probe.format?.bit_rate ? Number(probe.format.bit_rate) : null,
     formatName: probe.format?.format_name || null,
+    transcriptionLanguage: language,
   };
   writeJson(p.analysisJson, analysis);
 
@@ -374,20 +382,21 @@ function cmdAnalyze(args) {
 
   // Transcript via HyperFrames (preferred). Do not overwrite unless force.
   if (!exists(p.transcriptJson) || force) {
-    console.log("Transcribiendo con HyperFrames/Whisper (es)...");
-    const res = hyperframes([
+    console.log(`Transcribiendo con HyperFrames/Whisper (${language})...`);
+    const transcribeArgs = [
       "transcribe", p.sourceMp4,
       "--model", "small",
-      "--language", "es",
+      "--language", language,
       "--json",
-    ]);
+    ];
+    const res = hyperframes(transcribeArgs);
     if (res.status !== 0) {
       const msg = (res.stderr || res.stdout || "").trim();
       writeJson(p.transcriptJson, {
         error: "Transcripción no disponible",
         detail: msg,
         createdAt: nowIso(),
-        hint: "Ejecuta manualmente: npx hyperframes transcribe <source.mp4> --model small --language es --out reels/work/<slug>/transcript.json",
+        hint: `Ejecuta manualmente: npx hyperframes transcribe <source.mp4> --model small --language ${language} --out reels/work/<slug>/transcript.json`,
       });
       console.warn("No se pudo transcribir automáticamente. Se dejó transcript.json con el error.");
     } else {
@@ -439,6 +448,75 @@ function parseFps(rate) {
   return round2(a / b);
 }
 
+function cmdCaptions(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  ensureBaseDirs(p);
+  const force = Boolean(args.force);
+  if (!exists(p.transcriptJson)) throw new Error(`No existe transcript.json: ${p.transcriptJson}. Ejecuta analyze primero.`);
+  if (exists(p.captionsJson) && !force) {
+    throw new Error(`Ya existe ${p.captionsJson}. Usa --force para regenerarlo.`);
+  }
+  const raw = readJson(p.transcriptJson);
+  if (raw && raw.error) throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de generar subtítulos.`);
+  const words = normalizeTranscript(raw);
+  if (!words.length) throw new Error("La transcripción no contiene palabras.");
+
+  const analysis = readJson(p.analysisJson, {});
+  const from = String(args.from || args.language || analysis.transcriptionLanguage || analysis.sourceLanguage || "auto");
+  const mode = String(args.mode || "headline-then-captions");
+  const headlineSeconds = args["headline-seconds"] ? Number(args["headline-seconds"]) : 3;
+  const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
+
+  const sourceIsSpanish = from.toLowerCase() === "es";
+  const items = cues.map((c) => ({
+    start: c.start,
+    end: c.end,
+    sourceText: c.sourceText,
+    // Para idioma no español, se deja el texto original como marcador y requiere traducción/revisión.
+    text: c.text,
+    needsReview: !sourceIsSpanish,
+  }));
+
+  const captions = {
+    version: 1,
+    slug,
+    createdAt: nowIso(),
+    source: path.relative(ROOT, p.sourceMp4),
+    sourceLanguage: from,
+    language: "es",
+    mode,
+    headlineSeconds,
+    needsReview: !sourceIsSpanish,
+    note: sourceIsSpanish
+      ? "Subtítulos en el mismo idioma que el audio. Revisa cortes y legibilidad."
+      : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado.",
+    items,
+  };
+  writeJson(p.captionsJson, captions);
+
+  // Si existe EDL, enlazar subtítulos sin pisar otros campos.
+  if (exists(p.edlJson)) {
+    const edl = readJson(p.edlJson);
+    edl.subtitles = {
+      enabled: true,
+      language: "es",
+      sourceLanguage: from,
+      mode,
+      headlineSeconds,
+      needsReview: !sourceIsSpanish,
+      items: items.map(({ start, end, text, sourceText }) => ({ start, end, text, sourceText })),
+    };
+    writeJson(p.edlJson, edl);
+    console.log(`EDL actualizada con subtítulos: ${p.edlJson}`);
+  }
+
+  console.log(`Subtítulos generados: ${p.captionsJson}`);
+  if (!sourceIsSpanish) {
+    console.log("Aviso: el audio parece no ser español. Revisa y traduce `text` en captions.es.json antes de componer/exportar.");
+  }
+}
+
 function cmdSelect(args) {
   const slug = resolveSlug(args);
   const p = pathsFor(slug);
@@ -470,17 +548,26 @@ function cmdSelect(args) {
   }
 
   const finalCandidates = readJson(p.candidatesJson).candidates || candidates;
+  const existingSubtitles = exists(p.edlJson) ? readJson(p.edlJson).subtitles : (exists(p.captionsJson) ? readJson(p.captionsJson) : null);
   if (!exists(p.edlJson) || force) {
-    const edl = buildEdl({ source: path.relative(ROOT, p.sourceMp4), candidates: finalCandidates });
+    const edl = buildEdl({ source: path.relative(ROOT, p.sourceMp4), candidates: finalCandidates, subtitles: existingSubtitles });
     writeJson(p.edlJson, edl);
     console.log(`EDL creada: ${p.edlJson}`);
   } else {
-    console.log(`EDL existente conservada: ${p.edlJson}`);
+    // Enlazar captions.es.json si existe y la EDL aún no tiene subtítulos.
+    const edl = readJson(p.edlJson);
+    if (!edl.subtitles && exists(p.captionsJson)) {
+      edl.subtitles = normalizeCaptions(readJson(p.captionsJson));
+      writeJson(p.edlJson, edl);
+      console.log(`EDL actualizada con subtítulos existentes: ${p.captionsJson}`);
+    } else {
+      console.log(`EDL existente conservada: ${p.edlJson}`);
+    }
   }
 
   const edl = readJson(p.edlJson);
   const selected = (edl.clips || []).filter((c) => c.selected);
-  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected }));
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null }));
   console.log(`Revisión creada: ${p.reviewMd}`);
 }
 
@@ -501,6 +588,13 @@ function cmdCompose(args) {
   const selected = edl.clips.filter((c) => c.selected).sort((a, b) => a.start - b.start);
   const total = round2(selected.reduce((a, c) => a + (c.end - c.start), 0));
   if (total > TARGET.maxDuration) throw new Error(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
+
+  // Prefer captions.es.json (artefacto editable) sobre EDL.subtitles; fallback a EDL.
+  const captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
+    : (edl.subtitles ? normalizeCaptions(edl.subtitles) : null);
+  if (captions?.enabled && captions.needsReview) {
+    console.log("Aviso: los subtítulos están marcados como needsReview=true. Revísalos antes de exportar.");
+  }
 
   ensureDir(p.hfDir);
   ensureDir(p.hfCompositions);
@@ -524,19 +618,20 @@ function cmdCompose(args) {
   }
 
   const sourceRelPath = "assets/source.mp4";
-  const html = buildCompositionHtml({ projectName: `El Panoramax — ${slug}`, sourceRelPath, selectedClips: selected });
+  const html = buildCompositionHtml({ projectName: `El Panoramax — ${slug}`, sourceRelPath, selectedClips: selected, captions });
   writeText(p.hfIndex, html);
 
   let cursor = 0;
   selected.forEach((clip, index) => {
     const duration = round2(clip.end - clip.start);
     const sceneId = `scene-${index + 1}`;
-    const scene = buildSceneHtml({ clip: { ...clip, sceneId }, sceneStart: cursor, sceneDuration: duration });
+    const scene = buildSceneHtml({ clip: { ...clip, sceneId }, sceneStart: cursor, sceneDuration: duration, captions });
     writeText(path.join(p.hfCompositions, `${sceneId}.html`), scene);
     cursor = round2(cursor + duration);
   });
 
-  writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s\n- Clips: ${selected.length}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
+  const captionsLine = captions?.enabled ? `\n- Subtítulos: ${captions.language || "es"} (${captions.mode || "headline-then-captions"}, ${captions.items.length} cues, needsReview=${captions.needsReview})` : "";
+  writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s\n- Clips: ${selected.length}${captionsLine}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
   console.log(`Proyecto HyperFrames creado: ${p.hfIndex}`);
 }
 
@@ -588,6 +683,7 @@ function main() {
     if (cmd === "doctor") return doctor();
     if (cmd === "ingest") return cmdIngest(args);
     if (cmd === "analyze") return cmdAnalyze(args);
+    if (cmd === "captions") return cmdCaptions(args);
     if (cmd === "select") return cmdSelect(args);
     if (cmd === "compose") return cmdCompose(args);
     if (cmd === "preview") return cmdPreview(args);
