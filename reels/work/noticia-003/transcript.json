@@ -1,0 +1,1202 @@
+[
+  {
+    "text": "¿Qué",
+    "start": 0.05,
+    "end": 0.3,
+    "id": "w0"
+  },
+  {
+    "text": "me",
+    "start": 0.3,
+    "end": 0.42,
+    "id": "w1"
+  },
+  {
+    "text": "parece",
+    "start": 0.47,
+    "end": 0.91,
+    "id": "w2"
+  },
+  {
+    "text": "la",
+    "start": 0.91,
+    "end": 1.06,
+    "id": "w3"
+  },
+  {
+    "text": "sentencia?",
+    "start": 1.06,
+    "end": 2,
+    "id": "w4"
+  },
+  {
+    "text": "Bueno,",
+    "start": 2,
+    "end": 2.47,
+    "id": "w5"
+  },
+  {
+    "text": "yo",
+    "start": 2.47,
+    "end": 2.6,
+    "id": "w6"
+  },
+  {
+    "text": "tengo",
+    "start": 2.6,
+    "end": 2.93,
+    "id": "w7"
+  },
+  {
+    "text": "que",
+    "start": 2.93,
+    "end": 3.13,
+    "id": "w8"
+  },
+  {
+    "text": "decir",
+    "start": 3.14,
+    "end": 3.48,
+    "id": "w9"
+  },
+  {
+    "text": "sobre",
+    "start": 3.48,
+    "end": 3.87,
+    "id": "w10"
+  },
+  {
+    "text": "este",
+    "start": 3.87,
+    "end": 4.05,
+    "id": "w11"
+  },
+  {
+    "text": "asunto",
+    "start": 4.05,
+    "end": 4.32,
+    "id": "w12"
+  },
+  {
+    "text": "lo",
+    "start": 4.32,
+    "end": 4.49,
+    "id": "w13"
+  },
+  {
+    "text": "que",
+    "start": 4.5,
+    "end": 4.64,
+    "id": "w14"
+  },
+  {
+    "text": "he",
+    "start": 4.64,
+    "end": 4.72,
+    "id": "w15"
+  },
+  {
+    "text": "dicho",
+    "start": 4.72,
+    "end": 5,
+    "id": "w16"
+  },
+  {
+    "text": "a",
+    "start": 5.05,
+    "end": 5.07,
+    "id": "w17"
+  },
+  {
+    "text": "lo",
+    "start": 5.07,
+    "end": 5.22,
+    "id": "w18"
+  },
+  {
+    "text": "largo",
+    "start": 5.22,
+    "end": 5.59,
+    "id": "w19"
+  },
+  {
+    "text": "de",
+    "start": 5.63,
+    "end": 5.75,
+    "id": "w20"
+  },
+  {
+    "text": "toda",
+    "start": 5.75,
+    "end": 6.05,
+    "id": "w21"
+  },
+  {
+    "text": "mi",
+    "start": 6.05,
+    "end": 6.2,
+    "id": "w22"
+  },
+  {
+    "text": "vida",
+    "start": 6.2,
+    "end": 6.5,
+    "id": "w23"
+  },
+  {
+    "text": "política,",
+    "start": 6.5,
+    "end": 7.26,
+    "id": "w24"
+  },
+  {
+    "text": "que",
+    "start": 7.26,
+    "end": 7.49,
+    "id": "w25"
+  },
+  {
+    "text": "como",
+    "start": 7.49,
+    "end": 7.79,
+    "id": "w26"
+  },
+  {
+    "text": "saben",
+    "start": 7.79,
+    "end": 8.17,
+    "id": "w27"
+  },
+  {
+    "text": "ha",
+    "start": 8.17,
+    "end": 8.31,
+    "id": "w28"
+  },
+  {
+    "text": "sido",
+    "start": 8.32,
+    "end": 8.61,
+    "id": "w29"
+  },
+  {
+    "text": "muy",
+    "start": 8.61,
+    "end": 8.85,
+    "id": "w30"
+  },
+  {
+    "text": "larga.",
+    "start": 8.85,
+    "end": 9.5,
+    "id": "w31"
+  },
+  {
+    "text": "Yo",
+    "start": 9.53,
+    "end": 9.78,
+    "id": "w32"
+  },
+  {
+    "text": "respeto",
+    "start": 9.79,
+    "end": 10.72,
+    "id": "w33"
+  },
+  {
+    "text": "las",
+    "start": 10.79,
+    "end": 11,
+    "id": "w34"
+  },
+  {
+    "text": "decisiones",
+    "start": 11,
+    "end": 11.72,
+    "id": "w35"
+  },
+  {
+    "text": "de",
+    "start": 11.77,
+    "end": 11.9,
+    "id": "w36"
+  },
+  {
+    "text": "los",
+    "start": 11.91,
+    "end": 12.14,
+    "id": "w37"
+  },
+  {
+    "text": "tribunales,",
+    "start": 12.19,
+    "end": 13.22,
+    "id": "w38"
+  },
+  {
+    "text": "me",
+    "start": 13.22,
+    "end": 13.4,
+    "id": "w39"
+  },
+  {
+    "text": "parezcan",
+    "start": 13.4,
+    "end": 14.08,
+    "id": "w40"
+  },
+  {
+    "text": "bien",
+    "start": 14.1,
+    "end": 14.46,
+    "id": "w41"
+  },
+  {
+    "text": "o",
+    "start": 14.46,
+    "end": 14.55,
+    "id": "w42"
+  },
+  {
+    "text": "me",
+    "start": 14.55,
+    "end": 14.72,
+    "id": "w43"
+  },
+  {
+    "text": "parezcan",
+    "start": 14.73,
+    "end": 15.43,
+    "id": "w44"
+  },
+  {
+    "text": "mal.",
+    "start": 15.43,
+    "end": 16.04,
+    "id": "w45"
+  },
+  {
+    "text": "Por",
+    "start": 16.04,
+    "end": 16.25,
+    "id": "w46"
+  },
+  {
+    "text": "tanto,",
+    "start": 16.31,
+    "end": 16.91,
+    "id": "w47"
+  },
+  {
+    "text": "en",
+    "start": 16.91,
+    "end": 17.08,
+    "id": "w48"
+  },
+  {
+    "text": "este",
+    "start": 17.08,
+    "end": 17.42,
+    "id": "w49"
+  },
+  {
+    "text": "caso,",
+    "start": 17.51,
+    "end": 18,
+    "id": "w50"
+  },
+  {
+    "text": "como",
+    "start": 18,
+    "end": 18.3,
+    "id": "w51"
+  },
+  {
+    "text": "siempre,",
+    "start": 18.3,
+    "end": 19,
+    "id": "w52"
+  },
+  {
+    "text": "respeto",
+    "start": 19.05,
+    "end": 19.39,
+    "id": "w53"
+  },
+  {
+    "text": "las",
+    "start": 19.41,
+    "end": 19.52,
+    "id": "w54"
+  },
+  {
+    "text": "decisiones",
+    "start": 19.63,
+    "end": 20.14,
+    "id": "w55"
+  },
+  {
+    "text": "de",
+    "start": 20.18,
+    "end": 20.26,
+    "id": "w56"
+  },
+  {
+    "text": "los",
+    "start": 20.26,
+    "end": 20.42,
+    "id": "w57"
+  },
+  {
+    "text": "tribunales.",
+    "start": 20.44,
+    "end": 21.24,
+    "id": "w58"
+  },
+  {
+    "text": "Ydicho",
+    "start": 21.24,
+    "end": 21.67,
+    "id": "w59"
+  },
+  {
+    "text": "esto,",
+    "start": 21.67,
+    "end": 22.1,
+    "id": "w60"
+  },
+  {
+    "text": "tengan",
+    "start": 22.1,
+    "end": 22.53,
+    "id": "w61"
+  },
+  {
+    "text": "ustedes",
+    "start": 22.53,
+    "end": 23.04,
+    "id": "w62"
+  },
+  {
+    "text": "en",
+    "start": 23.04,
+    "end": 23.18,
+    "id": "w63"
+  },
+  {
+    "text": "cuenta",
+    "start": 23.18,
+    "end": 23.61,
+    "id": "w64"
+  },
+  {
+    "text": "que",
+    "start": 23.61,
+    "end": 23.87,
+    "id": "w65"
+  },
+  {
+    "text": "estamos",
+    "start": 23.88,
+    "end": 24.32,
+    "id": "w66"
+  },
+  {
+    "text": "ante",
+    "start": 24.37,
+    "end": 24.6,
+    "id": "w67"
+  },
+  {
+    "text": "un",
+    "start": 24.61,
+    "end": 24.73,
+    "id": "w68"
+  },
+  {
+    "text": "procedimiento",
+    "start": 24.79,
+    "end": 25.65,
+    "id": "w69"
+  },
+  {
+    "text": "penal",
+    "start": 25.65,
+    "end": 26,
+    "id": "w70"
+  },
+  {
+    "text": "que",
+    "start": 26,
+    "end": 26.21,
+    "id": "w71"
+  },
+  {
+    "text": "no",
+    "start": 26.21,
+    "end": 26.35,
+    "id": "w72"
+  },
+  {
+    "text": "ha",
+    "start": 26.35,
+    "end": 26.49,
+    "id": "w73"
+  },
+  {
+    "text": "terminado,",
+    "start": 26.49,
+    "end": 27.26,
+    "id": "w74"
+  },
+  {
+    "text": "porque",
+    "start": 27.26,
+    "end": 27.68,
+    "id": "w75"
+  },
+  {
+    "text": "ya",
+    "start": 27.68,
+    "end": 27.82,
+    "id": "w76"
+  },
+  {
+    "text": "se",
+    "start": 27.82,
+    "end": 27.96,
+    "id": "w77"
+  },
+  {
+    "text": "han",
+    "start": 27.96,
+    "end": 28.17,
+    "id": "w78"
+  },
+  {
+    "text": "anunciado",
+    "start": 28.17,
+    "end": 28.8,
+    "id": "w79"
+  },
+  {
+    "text": "la",
+    "start": 28.8,
+    "end": 28.94,
+    "id": "w80"
+  },
+  {
+    "text": "interposición",
+    "start": 28.94,
+    "end": 29.88,
+    "id": "w81"
+  },
+  {
+    "text": "de",
+    "start": 29.93,
+    "end": 30,
+    "id": "w82"
+  },
+  {
+    "text": "una",
+    "start": 30,
+    "end": 30.18,
+    "id": "w83"
+  },
+  {
+    "text": "serie",
+    "start": 30.18,
+    "end": 30.44,
+    "id": "w84"
+  },
+  {
+    "text": "de",
+    "start": 30.51,
+    "end": 30.57,
+    "id": "w85"
+  },
+  {
+    "text": "recursos",
+    "start": 30.61,
+    "end": 31.08,
+    "id": "w86"
+  },
+  {
+    "text": "y",
+    "start": 31.08,
+    "end": 31.15,
+    "id": "w87"
+  },
+  {
+    "text": "entonces",
+    "start": 31.15,
+    "end": 31.57,
+    "id": "w88"
+  },
+  {
+    "text": "será",
+    "start": 31.65,
+    "end": 31.88,
+    "id": "w89"
+  },
+  {
+    "text": "el",
+    "start": 31.88,
+    "end": 32,
+    "id": "w90"
+  },
+  {
+    "text": "momento",
+    "start": 32,
+    "end": 32.43,
+    "id": "w91"
+  },
+  {
+    "text": "de",
+    "start": 32.43,
+    "end": 32.55,
+    "id": "w92"
+  },
+  {
+    "text": "hacer",
+    "start": 32.55,
+    "end": 32.85,
+    "id": "w93"
+  },
+  {
+    "text": "una",
+    "start": 32.85,
+    "end": 33.03,
+    "id": "w94"
+  },
+  {
+    "text": "valoración",
+    "start": 33.03,
+    "end": 33.63,
+    "id": "w95"
+  },
+  {
+    "text": "global",
+    "start": 33.63,
+    "end": 34.07,
+    "id": "w96"
+  },
+  {
+    "text": "y",
+    "start": 34.13,
+    "end": 34.14,
+    "id": "w97"
+  },
+  {
+    "text": "de",
+    "start": 34.14,
+    "end": 34.26,
+    "id": "w98"
+  },
+  {
+    "text": "conjunto.",
+    "start": 34.27,
+    "end": 34.96,
+    "id": "w99"
+  },
+  {
+    "text": "Hasta",
+    "start": 34.96,
+    "end": 35.27,
+    "id": "w100"
+  },
+  {
+    "text": "entonces,",
+    "start": 35.27,
+    "end": 35.89,
+    "id": "w101"
+  },
+  {
+    "text": "pues",
+    "start": 35.9,
+    "end": 36.15,
+    "id": "w102"
+  },
+  {
+    "text": "mi",
+    "start": 36.15,
+    "end": 36.27,
+    "id": "w103"
+  },
+  {
+    "text": "valoración",
+    "start": 36.27,
+    "end": 36.89,
+    "id": "w104"
+  },
+  {
+    "text": "es",
+    "start": 36.89,
+    "end": 37.08,
+    "id": "w105"
+  },
+  {
+    "text": "que",
+    "start": 37.08,
+    "end": 37.32,
+    "id": "w106"
+  },
+  {
+    "text": "las",
+    "start": 37.32,
+    "end": 37.48,
+    "id": "w107"
+  },
+  {
+    "text": "responsabilidades",
+    "start": 37.48,
+    "end": 38.39,
+    "id": "w108"
+  },
+  {
+    "text": "políticas",
+    "start": 38.39,
+    "end": 38.88,
+    "id": "w109"
+  },
+  {
+    "text": "ya",
+    "start": 38.88,
+    "end": 38.95,
+    "id": "w110"
+  },
+  {
+    "text": "se",
+    "start": 39.01,
+    "end": 39.16,
+    "id": "w111"
+  },
+  {
+    "text": "han",
+    "start": 39.16,
+    "end": 39.47,
+    "id": "w112"
+  },
+  {
+    "text": "sustanciado",
+    "start": 39.47,
+    "end": 40.6,
+    "id": "w113"
+  },
+  {
+    "text": "hace",
+    "start": 40.6,
+    "end": 41.01,
+    "id": "w114"
+  },
+  {
+    "text": "unos",
+    "start": 41.01,
+    "end": 41.42,
+    "id": "w115"
+  },
+  {
+    "text": "cuantos",
+    "start": 41.42,
+    "end": 42.13,
+    "id": "w116"
+  },
+  {
+    "text": "años",
+    "start": 42.13,
+    "end": 42.54,
+    "id": "w117"
+  },
+  {
+    "text": "y",
+    "start": 42.54,
+    "end": 42.6,
+    "id": "w118"
+  },
+  {
+    "text": "que",
+    "start": 42.64,
+    "end": 42.95,
+    "id": "w119"
+  },
+  {
+    "text": "a",
+    "start": 42.95,
+    "end": 43.02,
+    "id": "w120"
+  },
+  {
+    "text": "partir",
+    "start": 43.05,
+    "end": 43.67,
+    "id": "w121"
+  },
+  {
+    "text": "de",
+    "start": 43.67,
+    "end": 43.87,
+    "id": "w122"
+  },
+  {
+    "text": "ahí,",
+    "start": 43.87,
+    "end": 44.38,
+    "id": "w123"
+  },
+  {
+    "text": "pues,",
+    "start": 44.38,
+    "end": 44.99,
+    "id": "w124"
+  },
+  {
+    "text": "serán",
+    "start": 44.99,
+    "end": 45.5,
+    "id": "w125"
+  },
+  {
+    "text": "los",
+    "start": 45.5,
+    "end": 45.96,
+    "id": "w126"
+  },
+  {
+    "text": "tribunales,",
+    "start": 45.96,
+    "end": 46.8,
+    "id": "w127"
+  },
+  {
+    "text": "los",
+    "start": 46.85,
+    "end": 47.06,
+    "id": "w128"
+  },
+  {
+    "text": "que",
+    "start": 47.07,
+    "end": 47.32,
+    "id": "w129"
+  },
+  {
+    "text": "tengan",
+    "start": 47.43,
+    "end": 47.85,
+    "id": "w130"
+  },
+  {
+    "text": "que",
+    "start": 47.85,
+    "end": 48.11,
+    "id": "w131"
+  },
+  {
+    "text": "decidir",
+    "start": 48.11,
+    "end": 48.72,
+    "id": "w132"
+  },
+  {
+    "text": "lo",
+    "start": 48.72,
+    "end": 48.9,
+    "id": "w133"
+  },
+  {
+    "text": "que,",
+    "start": 48.9,
+    "end": 49.33,
+    "id": "w134"
+  },
+  {
+    "text": "en",
+    "start": 49.33,
+    "end": 49.51,
+    "id": "w135"
+  },
+  {
+    "text": "su",
+    "start": 49.51,
+    "end": 49.69,
+    "id": "w136"
+  },
+  {
+    "text": "opinión,",
+    "start": 49.69,
+    "end": 50.44,
+    "id": "w137"
+  },
+  {
+    "text": "sea",
+    "start": 50.47,
+    "end": 50.72,
+    "id": "w138"
+  },
+  {
+    "text": "lo",
+    "start": 50.75,
+    "end": 50.91,
+    "id": "w139"
+  },
+  {
+    "text": "más",
+    "start": 50.91,
+    "end": 51.17,
+    "id": "w140"
+  },
+  {
+    "text": "ajustado",
+    "start": 51.17,
+    "end": 51.87,
+    "id": "w141"
+  },
+  {
+    "text": "a",
+    "start": 51.87,
+    "end": 51.96,
+    "id": "w142"
+  },
+  {
+    "text": "derecho.¿Se",
+    "start": 51.96,
+    "end": 53.15,
+    "id": "w143"
+  },
+  {
+    "text": "sigue",
+    "start": 53.16,
+    "end": 53.39,
+    "id": "w144"
+  },
+  {
+    "text": "manteniendo",
+    "start": 53.47,
+    "end": 53.95,
+    "id": "w145"
+  },
+  {
+    "text": "que",
+    "start": 53.98,
+    "end": 54.11,
+    "id": "w146"
+  },
+  {
+    "text": "usted",
+    "start": 54.11,
+    "end": 54.36,
+    "id": "w147"
+  },
+  {
+    "text": "no",
+    "start": 54.36,
+    "end": 54.46,
+    "id": "w148"
+  },
+  {
+    "text": "sabía",
+    "start": 54.46,
+    "end": 54.69,
+    "id": "w149"
+  },
+  {
+    "text": "nada?",
+    "start": 54.72,
+    "end": 55.12,
+    "id": "w150"
+  },
+  {
+    "text": "No,",
+    "start": 55.17,
+    "end": 55.58,
+    "id": "w151"
+  },
+  {
+    "text": "sobre",
+    "start": 55.59,
+    "end": 56.16,
+    "id": "w152"
+  },
+  {
+    "text": "ese",
+    "start": 56.16,
+    "end": 56.49,
+    "id": "w153"
+  },
+  {
+    "text": "asunto,",
+    "start": 56.51,
+    "end": 57.43,
+    "id": "w154"
+  },
+  {
+    "text": "me",
+    "start": 57.43,
+    "end": 57.66,
+    "id": "w155"
+  },
+  {
+    "text": "remito",
+    "start": 57.66,
+    "end": 58.36,
+    "id": "w156"
+  },
+  {
+    "text": "a",
+    "start": 58.36,
+    "end": 58.46,
+    "id": "w157"
+  },
+  {
+    "text": "lo",
+    "start": 58.47,
+    "end": 58.7,
+    "id": "w158"
+  },
+  {
+    "text": "que",
+    "start": 58.7,
+    "end": 59.04,
+    "id": "w159"
+  },
+  {
+    "text": "dije",
+    "start": 59.07,
+    "end": 59.51,
+    "id": "w160"
+  },
+  {
+    "text": "cuando",
+    "start": 59.51,
+    "end": 60.21,
+    "id": "w161"
+  },
+  {
+    "text": "fui",
+    "start": 60.21,
+    "end": 60.56,
+    "id": "w162"
+  },
+  {
+    "text": "citado",
+    "start": 60.56,
+    "end": 61.26,
+    "id": "w163"
+  },
+  {
+    "text": "como",
+    "start": 61.26,
+    "end": 61.72,
+    "id": "w164"
+  },
+  {
+    "text": "testigo",
+    "start": 61.72,
+    "end": 62.53,
+    "id": "w165"
+  },
+  {
+    "text": "ante",
+    "start": 62.53,
+    "end": 63.07,
+    "id": "w166"
+  },
+  {
+    "text": "la",
+    "start": 63.07,
+    "end": 63.2,
+    "id": "w167"
+  },
+  {
+    "text": "audiencia",
+    "start": 63.2,
+    "end": 63.76,
+    "id": "w168"
+  },
+  {
+    "text": "nacional,",
+    "start": 63.81,
+    "end": 64.28,
+    "id": "w169"
+  },
+  {
+    "text": "cuando",
+    "start": 64.39,
+    "end": 64.76,
+    "id": "w170"
+  },
+  {
+    "text": "se",
+    "start": 64.76,
+    "end": 64.88,
+    "id": "w171"
+  },
+  {
+    "text": "celebró",
+    "start": 64.88,
+    "end": 65.29,
+    "id": "w172"
+  },
+  {
+    "text": "el",
+    "start": 65.32,
+    "end": 65.44,
+    "id": "w173"
+  },
+  {
+    "text": "juicio,",
+    "start": 65.44,
+    "end": 65.93,
+    "id": "w174"
+  },
+  {
+    "text": "hace",
+    "start": 65.93,
+    "end": 66.18,
+    "id": "w175"
+  },
+  {
+    "text": "no",
+    "start": 66.18,
+    "end": 66.3,
+    "id": "w176"
+  },
+  {
+    "text": "muchas",
+    "start": 66.3,
+    "end": 66.67,
+    "id": "w177"
+  },
+  {
+    "text": "fechas.",
+    "start": 66.67,
+    "end": 67.24,
+    "id": "w178"
+  },
+  {
+    "text": "Por",
+    "start": 67.24,
+    "end": 67.4,
+    "id": "w179"
+  },
+  {
+    "text": "tanto,",
+    "start": 67.43,
+    "end": 67.86,
+    "id": "w180"
+  },
+  {
+    "text": "esa",
+    "start": 67.86,
+    "end": 68.05,
+    "id": "w181"
+  },
+  {
+    "text": "es",
+    "start": 68.05,
+    "end": 68.17,
+    "id": "w182"
+  },
+  {
+    "text": "mi",
+    "start": 68.17,
+    "end": 68.26,
+    "id": "w183"
+  },
+  {
+    "text": "posición",
+    "start": 68.29,
+    "end": 68.92,
+    "id": "w184"
+  },
+  {
+    "text": "y",
+    "start": 68.97,
+    "end": 69.01,
+    "id": "w185"
+  },
+  {
+    "text": "la",
+    "start": 69.01,
+    "end": 69.18,
+    "id": "w186"
+  },
+  {
+    "text": "posición",
+    "start": 69.22,
+    "end": 69.87,
+    "id": "w187"
+  },
+  {
+    "text": "que",
+    "start": 69.9,
+    "end": 70.15,
+    "id": "w188"
+  },
+  {
+    "text": "mantenería",
+    "start": 70.15,
+    "end": 71.03,
+    "id": "w189"
+  },
+  {
+    "text": "entonces,",
+    "start": 71.03,
+    "end": 71.91,
+    "id": "w190"
+  },
+  {
+    "text": "como",
+    "start": 71.91,
+    "end": 72.26,
+    "id": "w191"
+  },
+  {
+    "text": "es",
+    "start": 72.26,
+    "end": 72.43,
+    "id": "w192"
+  },
+  {
+    "text": "natural,",
+    "start": 72.43,
+    "end": 73.22,
+    "id": "w193"
+  },
+  {
+    "text": "es",
+    "start": 73.22,
+    "end": 73.39,
+    "id": "w194"
+  },
+  {
+    "text": "la",
+    "start": 73.39,
+    "end": 73.56,
+    "id": "w195"
+  },
+  {
+    "text": "misma",
+    "start": 73.56,
+    "end": 74,
+    "id": "w196"
+  },
+  {
+    "text": "que",
+    "start": 74,
+    "end": 74.26,
+    "id": "w197"
+  },
+  {
+    "text": "mantengo",
+    "start": 74.26,
+    "end": 74.96,
+    "id": "w198"
+  },
+  {
+    "text": "hoy.",
+    "start": 74.96,
+    "end": 75.64,
+    "id": "w199"
+  }
+]

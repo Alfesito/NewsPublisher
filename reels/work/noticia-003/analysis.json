@@ -1,0 +1,15 @@
+{
+  "slug": "noticia-003",
+  "source": "reels/incoming/noticia-003/source/source.mp4",
+  "analyzedAt": "2026-12-16T15:02:45.803Z",
+  "duration": 77.97,
+  "fps": 50,
+  "width": 1920,
+  "height": 1080,
+  "videoCodec": "av1",
+  "audioCodec": "aac",
+  "audioChannels": 2,
+  "sampleRate": 44100,
+  "bitRate": 2218846,
+  "formatName": "mov,mp4,m4a,3gp,3g2,mj2"
+}

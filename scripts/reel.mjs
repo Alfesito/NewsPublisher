@@ -1,0 +1,603 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  TARGET,
+  assertSafeSlug,
+  buildCandidates,
+  buildCompositionHtml,
+  buildEdl,
+  buildReviewMarkdown,
+  buildSceneHtml,
+  ensureDir,
+  exists,
+  normalizeTranscript,
+  nowIso,
+  parseArgs,
+  readJson,
+  readText,
+  resolveSlug,
+  round2,
+  transcriptToSegments,
+  validateEdl,
+  writeJson,
+  writeText,
+} from "./lib/reel-utils.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+const REELS = path.join(ROOT, "reels");
+
+function usage() {
+  console.log(`Uso:
+  node scripts/reel.mjs doctor
+  node scripts/reel.mjs ingest --slug <slug> --url <youtube-url> [--brief texto] [--force]
+  node scripts/reel.mjs ingest --slug <slug> --file <ruta-video> [--brief texto] [--force]
+  node scripts/reel.mjs analyze --slug <slug> [--force]
+  node scripts/reel.mjs select --slug <slug> [--force]
+  node scripts/reel.mjs compose --slug <slug> [--force]
+  node scripts/reel.mjs preview --slug <slug>
+  node scripts/reel.mjs export --slug <slug> --approve "APROBAR EDICIÓN FINAL"
+
+Notas:
+- Solo se aceptan fuentes proporcionadas manualmente.
+- Los comandos no sobrescriben artefactos manuales salvo --force.
+- La exportación final requiere aprobación explícita.`);
+}
+
+function run(cmd, args, opts = {}) {
+  const res = spawnSync(cmd, args, {
+    cwd: opts.cwd || ROOT,
+    encoding: "utf8",
+    stdio: opts.stdio || "pipe",
+    env: { ...process.env, ...(opts.env || {}) },
+  });
+  if (res.error) throw res.error;
+  return res;
+}
+
+function runOrThrow(cmd, args, opts = {}) {
+  const res = run(cmd, args, opts);
+  if (res.status !== 0) {
+    const msg = (res.stderr || res.stdout || "").trim();
+    throw new Error(`Falló: ${cmd} ${args.join(" ")}\n${msg}`);
+  }
+  return res;
+}
+
+function which(bin) {
+  const res = run("bash", ["-lc", `command -v ${bin}`]);
+  return res.status === 0 ? res.stdout.trim() : null;
+}
+
+function hasHyperframesCli() {
+  const local = path.join(ROOT, ".agents/skills/hyperframes/scripts/plugin-cli.mjs");
+  if (exists(local)) return { type: "local", cmd: process.execPath, baseArgs: [local] };
+  const npx = which("npx");
+  if (npx) return { type: "npx", cmd: npx, baseArgs: ["--yes", "hyperframes"] };
+  return null;
+}
+
+function hyperframes(args, opts = {}) {
+  const cli = hasHyperframesCli();
+  if (!cli) throw new Error("No se encontró HyperFrames. Instala/usa el CLI local en .agents/skills/hyperframes.");
+  return run(cli.cmd, [...cli.baseArgs, ...args], opts);
+}
+
+function hyperframesOrThrow(args, opts = {}) {
+  const res = hyperframes(args, opts);
+  if (res.status !== 0) {
+    const msg = (res.stderr || res.stdout || "").trim();
+    throw new Error(`Falló HyperFrames: ${args.join(" ")}\n${msg}`);
+  }
+  return res;
+}
+
+function pathsFor(slug) {
+  const incoming = path.join(REELS, "incoming", slug);
+  const work = path.join(REELS, "work", slug);
+  const published = path.join(REELS, "published", slug);
+  return {
+    slug,
+    incoming,
+    sourceDir: path.join(incoming, "source"),
+    inputJson: path.join(incoming, "input.json"),
+    briefMd: path.join(incoming, "brief.md"),
+    sourceMp4: path.join(incoming, "source", "source.mp4"),
+    metadataJson: path.join(incoming, "source", "source-metadata.json"),
+    work,
+    analysisJson: path.join(work, "analysis.json"),
+    transcriptJson: path.join(work, "transcript.json"),
+    candidatesJson: path.join(work, "candidates.json"),
+    edlJson: path.join(work, "edit-decision-list.json"),
+    reviewMd: path.join(work, "REVIEW.md"),
+    keyframesDir: path.join(work, "keyframes"),
+    hfDir: path.join(work, "hyperframes"),
+    hfIndex: path.join(work, "hyperframes", "index.html"),
+    hfCompositions: path.join(work, "hyperframes", "compositions"),
+    hfAssets: path.join(work, "hyperframes", "assets"),
+    published,
+    finalMp4: path.join(published, "final.mp4"),
+  };
+}
+
+function ensureBaseDirs(p) {
+  ensureDir(p.incoming);
+  ensureDir(p.sourceDir);
+  ensureDir(p.work);
+  ensureDir(p.keyframesDir);
+  ensureDir(p.published);
+}
+
+function doctor() {
+  const checks = [
+    ["node", process.version],
+    ["npm", which("npm") || "NO"],
+    ["ffmpeg", which("ffmpeg") || "NO"],
+    ["ffprobe", which("ffprobe") || "NO"],
+    ["yt-dlp", which("yt-dlp") || "NO"],
+    ["python3", which("python3") || "NO"],
+  ];
+  console.log("Diagnóstico del entorno\n");
+  for (const [name, value] of checks) console.log(`- ${name}: ${value}`);
+
+  const hf = hasHyperframesCli();
+  console.log(`- hyperframes: ${hf ? `${hf.type} (${hf.cmd})` : "NO"}`);
+  if (hf) {
+    const res = hyperframes(["doctor", "--json"]);
+    if (res.status === 0) {
+      try {
+        const data = JSON.parse(res.stdout);
+        console.log(`- hyperframes doctor: ok=${data.ok} renderReady=${data.renderReady}`);
+        for (const c of (data.checks || []).filter((x) => ["FFmpeg", "FFprobe", "Chrome", "whisper-cpp"].includes(x.name))) {
+          console.log(`  - ${c.name}: ${c.ok ? "ok" : "faltante"} ${c.detail || ""}`.trim());
+        }
+      } catch {
+        console.log("- hyperframes doctor: ejecutado (salida no JSON)");
+      }
+    } else {
+      console.log("- hyperframes doctor: error");
+      console.log((res.stderr || res.stdout || "").trim());
+    }
+  }
+
+  console.log("\nNotas:");
+  console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
+  console.log("- La transcripción usa `npx hyperframes transcribe --model small --language es`; el primer uso puede descargar whisper-cpp/modelo.");
+  console.log("- No se usan servicios de descarga web ni búsqueda automática.");
+}
+
+function cmdIngest(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const force = Boolean(args.force);
+  ensureBaseDirs(p);
+
+  const url = args.url ? String(args.url) : null;
+  const file = args.file ? path.resolve(String(args.file)) : null;
+  if ((!url && !file) || (url && file)) {
+    throw new Error("Debes indicar exactamente una fuente: --url <youtube-url> o --file <ruta>.");
+  }
+  if (exists(p.inputJson) && !force) {
+    throw new Error(`Ya existe ${p.inputJson}. Usa --force para regenerar la ingesta.`);
+  }
+  if (!args["reuse-confirmed"] && !args.yes) {
+    console.log("Aviso: confirma que tienes autorización para reutilizar este material. Continúa solo si la tienes.");
+  }
+
+  const brief = args.brief ? String(args.brief) : "";
+  if (brief) writeText(p.briefMd, `# Brief\n\n${brief}\n`);
+  else if (!exists(p.briefMd)) writeText(p.briefMd, `# Brief\n\n- Tema:\n- Contexto:\n- Interlocutor esperado:\n- Notas editoriales:\n`);
+
+  let sourceType;
+  let metadata = {};
+  if (file) {
+    if (!exists(file)) throw new Error(`No existe el archivo: ${file}`);
+    sourceType = "local";
+    const ext = path.extname(file) || ".mp4";
+    const original = path.join(p.sourceDir, `video-original${ext}`);
+    fs.copyFileSync(file, original);
+    fs.copyFileSync(file, p.sourceMp4);
+    stripMediaMetadata(original);
+    stripMediaMetadata(p.sourceMp4);
+    metadata = { type: "local", originalFile: file, copiedTo: original, metadataStripped: true };
+  } else {
+    sourceType = "youtube";
+    const ytdlp = which("yt-dlp");
+    if (!ytdlp) throw new Error("yt-dlp no está instalado. Instálalo para usar ingesta por URL (ej. brew install yt-dlp).");
+    const outVideo = path.join(p.sourceDir, "video-original.%(ext)s");
+    const outAudio = path.join(p.sourceDir, "audio-original.%(ext)s");
+
+    console.log("Descargando vídeo (solo vídeo)...");
+    runOrThrow(ytdlp, [
+      "--no-playlist",
+      "-f", "bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best",
+      "-o", outVideo,
+      url,
+    ], { stdio: "inherit" });
+
+    console.log("Descargando audio...");
+    runOrThrow(ytdlp, [
+      "--no-playlist",
+      "-f", "bestaudio[ext=m4a]/bestaudio/best",
+      "-o", outAudio,
+      url,
+    ], { stdio: "inherit" });
+
+    const videoOriginal = findFirst(p.sourceDir, /^video-original\.(mp4|mkv|webm|mov|m4v)$/);
+    const audioOriginal = findFirst(p.sourceDir, /^audio-original\.(m4a|mp3|wav|webm|opus|aac|mp4)$/);
+    if (!videoOriginal) throw new Error("No se encontró el vídeo descargado por yt-dlp.");
+
+    // Crear source.mp4 de trabajo: combinar vídeo+audio cuando existan por separado.
+    if (audioOriginal) {
+      runOrThrow("ffmpeg", [
+        "-y",
+        "-i", videoOriginal,
+        "-i", audioOriginal,
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-movflags", "+faststart",
+        p.sourceMp4,
+      ], { stdio: "inherit" });
+    } else {
+      // El archivo descargado ya puede contener audio; normalizar a mp4.
+      runOrThrow("ffmpeg", [
+        "-y",
+        "-i", videoOriginal,
+        "-c", "copy",
+        "-movflags", "+faststart",
+        p.sourceMp4,
+      ], { stdio: "inherit" });
+    }
+
+    // Eliminar metadatos de archivos multimedia descargados/generados.
+    stripMediaMetadata(videoOriginal);
+    if (audioOriginal) stripMediaMetadata(audioOriginal);
+    stripMediaMetadata(p.sourceMp4);
+    for (const leftover of fs.readdirSync(p.sourceDir)) {
+      if (/\.info\.json$/i.test(leftover)) fs.rmSync(path.join(p.sourceDir, leftover), { force: true });
+    }
+    if (exists(p.metadataJson)) fs.rmSync(p.metadataJson, { force: true });
+    metadata = { type: "youtube", sourceUrl: url, metadataStripped: true };
+  }
+
+  const input = {
+    slug,
+    type: sourceType,
+    url: url || null,
+    file: file || null,
+    createdAt: nowIso(),
+    reuseConfirmedByUser: Boolean(args["reuse-confirmed"] || args.yes || false),
+    brief: brief || null,
+    source: {
+      sourceMp4: path.relative(ROOT, p.sourceMp4),
+      metadataJson: exists(p.metadataJson) ? path.relative(ROOT, p.metadataJson) : null,
+    },
+  };
+  writeJson(p.inputJson, input);
+  console.log(`Ingesta lista: ${p.inputJson}`);
+  console.log(`Fuente de trabajo: ${p.sourceMp4}`);
+}
+
+function findFirst(dir, regex) {
+  if (!exists(dir)) return null;
+  const files = fs.readdirSync(dir).filter((f) => regex.test(f)).sort();
+  return files.length ? path.join(dir, files[0]) : null;
+}
+
+function stripMediaMetadata(file) {
+  if (!exists(file)) return;
+  const dir = path.dirname(file);
+  const ext = path.extname(file) || ".mp4";
+  const tmp = path.join(dir, `.tmp-nometadata-${path.basename(file, ext)}-${Date.now()}${ext}`);
+  runOrThrow("ffmpeg", [
+    "-y",
+    "-i", file,
+    "-map", "0",
+    "-map_metadata", "-1",
+    "-map_chapters", "-1",
+    "-dn",
+    "-c", "copy",
+    tmp,
+  ]);
+  fs.renameSync(tmp, file);
+}
+
+function ffprobeJson(file) {
+  const res = runOrThrow("ffprobe", [
+    "-v", "error",
+    "-print_format", "json",
+    "-show_format",
+    "-show_streams",
+    file,
+  ]);
+  return JSON.parse(res.stdout);
+}
+
+function cmdAnalyze(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  ensureBaseDirs(p);
+  if (!exists(p.sourceMp4)) throw new Error(`No existe la fuente: ${p.sourceMp4}. Ejecuta ingest primero.`);
+  const force = Boolean(args.force);
+
+  const probe = ffprobeJson(p.sourceMp4);
+  const video = (probe.streams || []).find((s) => s.codec_type === "video") || {};
+  const audio = (probe.streams || []).find((s) => s.codec_type === "audio") || {};
+  const duration = Number(probe.format?.duration || video.duration || 0);
+  const fps = parseFps(video.r_frame_rate || video.avg_frame_rate || "30/1");
+  const analysis = {
+    slug,
+    source: path.relative(ROOT, p.sourceMp4),
+    analyzedAt: nowIso(),
+    duration: round2(duration),
+    fps,
+    width: Number(video.width || 0),
+    height: Number(video.height || 0),
+    videoCodec: video.codec_name || null,
+    audioCodec: audio.codec_name || null,
+    audioChannels: audio.channels || null,
+    sampleRate: audio.sample_rate ? Number(audio.sample_rate) : null,
+    bitRate: probe.format?.bit_rate ? Number(probe.format.bit_rate) : null,
+    formatName: probe.format?.format_name || null,
+  };
+  writeJson(p.analysisJson, analysis);
+
+  // Keyframes / scene changes (best effort)
+  ensureDir(p.keyframesDir);
+  const existingFrames = fs.readdirSync(p.keyframesDir).filter((f) => /\.(jpg|png)$/.test(f));
+  if (force || existingFrames.length === 0) {
+    // scene-based frames, limited
+    const scenePattern = path.join(p.keyframesDir, "scene-%03d.jpg");
+    run("ffmpeg", [
+      "-y", "-i", p.sourceMp4,
+      "-vf", "select='gt(scene,0.30)',scale=640:-1",
+      "-frames:v", "12",
+      "-vsync", "vfr",
+      scenePattern,
+    ]);
+    const framesNow = fs.readdirSync(p.keyframesDir).filter((f) => /\.(jpg|png)$/.test(f));
+    if (framesNow.length === 0) {
+      // fallback: one frame every N seconds
+      run("ffmpeg", [
+        "-y", "-i", p.sourceMp4,
+        "-vf", "fps=1/15,scale=640:-1",
+        "-frames:v", "12",
+        path.join(p.keyframesDir, "frame-%03d.jpg"),
+      ]);
+    }
+  }
+
+  // Transcript via HyperFrames (preferred). Do not overwrite unless force.
+  if (!exists(p.transcriptJson) || force) {
+    console.log("Transcribiendo con HyperFrames/Whisper (es)...");
+    const res = hyperframes([
+      "transcribe", p.sourceMp4,
+      "--model", "small",
+      "--language", "es",
+      "--json",
+    ]);
+    if (res.status !== 0) {
+      const msg = (res.stderr || res.stdout || "").trim();
+      writeJson(p.transcriptJson, {
+        error: "Transcripción no disponible",
+        detail: msg,
+        createdAt: nowIso(),
+        hint: "Ejecuta manualmente: npx hyperframes transcribe <source.mp4> --model small --language es --out reels/work/<slug>/transcript.json",
+      });
+      console.warn("No se pudo transcribir automáticamente. Se dejó transcript.json con el error.");
+    } else {
+      // hyperframes transcribe writes assets/transcript.json next to target by default in some modes;
+      // also may print JSON. Try to locate transcript.
+      let transcript = null;
+      const stdout = (res.stdout || "").trim();
+      try {
+        const parsed = JSON.parse(stdout);
+        if (Array.isArray(parsed)) transcript = parsed;
+        else if (parsed && Array.isArray(parsed.words)) transcript = parsed.words;
+        else if (parsed && typeof parsed.output === "string" && exists(parsed.output)) transcript = readJson(parsed.output);
+        else if (parsed && typeof parsed.path === "string" && exists(parsed.path)) transcript = readJson(parsed.path);
+      } catch {
+        // ignore
+      }
+      // common locations
+      const candidates = [
+        path.join(p.sourceDir, "transcript.json"),
+        path.join(ROOT, "assets", "transcript.json"),
+        path.join(path.dirname(p.sourceMp4), "transcript.json"),
+      ];
+      for (const c of candidates) {
+        if (!transcript && exists(c)) transcript = readJson(c);
+      }
+      if (transcript) {
+        writeJson(p.transcriptJson, transcript);
+      } else {
+        // keep stdout as debug
+        writeJson(p.transcriptJson, {
+          warning: "No se detectó el archivo de transcripción automáticamente.",
+          stdout,
+          createdAt: nowIso(),
+          hint: "Revisa la salida de hyperframes transcribe o genera transcript.json manualmente.",
+        });
+      }
+    }
+  } else {
+    console.log(`Transcripción existente conservada: ${p.transcriptJson}`);
+  }
+
+  console.log(`Análisis listo: ${p.analysisJson}`);
+}
+
+function parseFps(rate) {
+  if (!rate) return 30;
+  const [a, b] = String(rate).split("/").map(Number);
+  if (!b) return round2(Number(rate) || 30);
+  return round2(a / b);
+}
+
+function cmdSelect(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  ensureBaseDirs(p);
+  const force = Boolean(args.force);
+  if (!exists(p.transcriptJson)) throw new Error(`No existe transcript.json: ${p.transcriptJson}`);
+  const raw = readJson(p.transcriptJson);
+  if (raw && raw.error) {
+    throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de seleccionar.`);
+  }
+  const words = normalizeTranscript(raw);
+  const segments = transcriptToSegments(words, { maxSeconds: 20, gap: 0.8 });
+  const analysis = readJson(p.analysisJson, {});
+  const metadata = readJson(p.metadataJson, null);
+  const sourceDuration = Number(analysis.duration) || (segments.length ? Math.max(...segments.map((s) => s.end)) : null);
+  const candidates = buildCandidates(segments, { maxCandidates: 10, sourceDuration, metadata });
+
+  if (!exists(p.candidatesJson) || force) {
+    writeJson(p.candidatesJson, {
+      slug,
+      createdAt: nowIso(),
+      source: path.relative(ROOT, p.sourceMp4),
+      segmentsCount: segments.length,
+      candidates,
+      note: "Propuesta heurística inicial. Requiere revisión editorial humana.",
+    });
+  } else {
+    console.log(`Candidates existente conservado: ${p.candidatesJson}`);
+  }
+
+  const finalCandidates = readJson(p.candidatesJson).candidates || candidates;
+  if (!exists(p.edlJson) || force) {
+    const edl = buildEdl({ source: path.relative(ROOT, p.sourceMp4), candidates: finalCandidates });
+    writeJson(p.edlJson, edl);
+    console.log(`EDL creada: ${p.edlJson}`);
+  } else {
+    console.log(`EDL existente conservada: ${p.edlJson}`);
+  }
+
+  const edl = readJson(p.edlJson);
+  const selected = (edl.clips || []).filter((c) => c.selected);
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected }));
+  console.log(`Revisión creada: ${p.reviewMd}`);
+}
+
+function cmdCompose(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  ensureBaseDirs(p);
+  const force = Boolean(args.force);
+  if (!exists(p.edlJson)) throw new Error(`No existe EDL: ${p.edlJson}`);
+  if (exists(p.hfIndex) && !force) {
+    throw new Error(`Ya existe el proyecto HyperFrames: ${p.hfIndex}. Usa --force para regenerarlo.`);
+  }
+  const edl = readJson(p.edlJson);
+  const errors = validateEdl(edl);
+  if (errors.length) {
+    throw new Error(`EDL inválida:\n- ${errors.join("\n- ")}`);
+  }
+  const selected = edl.clips.filter((c) => c.selected).sort((a, b) => a.start - b.start);
+  const total = round2(selected.reduce((a, c) => a + (c.end - c.start), 0));
+  if (total > TARGET.maxDuration) throw new Error(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
+
+  ensureDir(p.hfDir);
+  ensureDir(p.hfCompositions);
+  ensureDir(p.hfAssets);
+
+  // Copy or link source into assets for stable relative path.
+  const assetSource = path.join(p.hfAssets, "source.mp4");
+  const assetIsBrokenLink = fs.existsSync(assetSource) === false && fs.lstatSync(assetSource, { throwIfNoEntry: false });
+  if (assetIsBrokenLink) fs.rmSync(assetSource, { force: true });
+  if (!exists(assetSource)) {
+    try {
+      fs.symlinkSync(p.sourceMp4, assetSource);
+    } catch {
+      fs.copyFileSync(p.sourceMp4, assetSource);
+    }
+  }
+  // Asegurar que la fuente de trabajo no conserva metadatos.
+  stripMediaMetadata(p.sourceMp4);
+  if (exists(assetSource) && !fs.lstatSync(assetSource).isSymbolicLink()) {
+    stripMediaMetadata(assetSource);
+  }
+
+  const sourceRelPath = "assets/source.mp4";
+  const html = buildCompositionHtml({ projectName: `El Panoramax — ${slug}`, sourceRelPath, selectedClips: selected });
+  writeText(p.hfIndex, html);
+
+  let cursor = 0;
+  selected.forEach((clip, index) => {
+    const duration = round2(clip.end - clip.start);
+    const sceneId = `scene-${index + 1}`;
+    const scene = buildSceneHtml({ clip: { ...clip, sceneId }, sceneStart: cursor, sceneDuration: duration });
+    writeText(path.join(p.hfCompositions, `${sceneId}.html`), scene);
+    cursor = round2(cursor + duration);
+  });
+
+  writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s\n- Clips: ${selected.length}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
+  console.log(`Proyecto HyperFrames creado: ${p.hfIndex}`);
+}
+
+function cmdPreview(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  if (!exists(p.hfIndex)) throw new Error(`No existe proyecto HyperFrames: ${p.hfIndex}`);
+  const res = hyperframes(["preview", p.hfDir, "--background"]);
+  process.stdout.write(res.stdout || "");
+  process.stderr.write(res.stderr || "");
+  if (res.status !== 0) process.exit(res.status || 1);
+}
+
+function cmdExport(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const approve = String(args.approve || "");
+  if (approve !== "APROBAR EDICIÓN FINAL") {
+    throw new Error('Exportación bloqueada. Debes pasar --approve "APROBAR EDICIÓN FINAL".');
+  }
+  if (!exists(p.hfIndex)) throw new Error(`No existe proyecto HyperFrames: ${p.hfIndex}`);
+  const edl = exists(p.edlJson) ? readJson(p.edlJson) : null;
+  if (edl) {
+    const errors = validateEdl(edl);
+    if (errors.length) throw new Error(`EDL inválida:\n- ${errors.join("\n- ")}`);
+  }
+
+  console.log("Ejecutando hyperframes check...");
+  const check = hyperframes(["check", "--json"], { cwd: p.hfDir });
+  process.stdout.write(check.stdout || "");
+  process.stderr.write(check.stderr || "");
+  if (check.status !== 0) throw new Error("hyperframes check falló. Corrige errores antes de exportar.");
+
+  ensureDir(p.published);
+  const out = p.finalMp4;
+  console.log("Renderizando...");
+  const render = hyperframes(["render", "--quality", "delivery", "-o", out], { cwd: p.hfDir, stdio: "inherit" });
+  if (render.status !== 0) process.exit(render.status || 1);
+  console.log("Eliminando metadatos del vídeo final...");
+  stripMediaMetadata(out);
+  console.log(`Exportación final creada: ${out}`);
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const cmd = args.command;
+  try {
+    if (cmd === "help" || cmd === "--help" || args.help) return usage();
+    if (cmd === "doctor") return doctor();
+    if (cmd === "ingest") return cmdIngest(args);
+    if (cmd === "analyze") return cmdAnalyze(args);
+    if (cmd === "select") return cmdSelect(args);
+    if (cmd === "compose") return cmdCompose(args);
+    if (cmd === "preview") return cmdPreview(args);
+    if (cmd === "export") return cmdExport(args);
+    usage();
+    process.exitCode = 1;
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
+main();
