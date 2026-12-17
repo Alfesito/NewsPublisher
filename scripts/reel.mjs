@@ -13,6 +13,7 @@ import {
   buildReviewMarkdown,
   buildSceneHtml,
   captionsForClip,
+  clipDuration,
   ensureDir,
   exists,
   normalizeCaptions,
@@ -23,6 +24,7 @@ import {
   readText,
   resolveSlug,
   round2,
+  tightenEdl,
   transcriptToSegments,
   validateEdl,
   writeJson,
@@ -40,16 +42,18 @@ function usage() {
   node scripts/reel.mjs ingest --slug <slug> --file <ruta-video> [--brief texto] [--force]
   node scripts/reel.mjs analyze --slug <slug> [--language es|auto|en|...] [--force]
   node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode headline-then-captions] [--headline-seconds 3] [--force]
-  node scripts/reel.mjs select --slug <slug> [--force]
+  node scripts/reel.mjs select --slug <slug> [--force] [--tighten]
+  node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.45] [--min-silence 0.7] [--pad 0.12] [--all] [--dry-run] [--force]
   node scripts/reel.mjs compose --slug <slug> [--force]
   node scripts/reel.mjs preview --slug <slug>
-  node scripts/reel.mjs export --slug <slug> --approve "APROBAR EDICIÓN FINAL"
+  node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO"
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
 - Los comandos no sobrescriben artefactos manuales salvo --force.
 - La exportación final requiere aprobación explícita.
-- Para audio en otro idioma: analyze con --language auto (o idioma origen), luego captions para generar cues en español y revisarlos.`);
+- Para audio en otro idioma: analyze con --language auto (o idioma origen), luego captions para generar cues en español y revisarlos.
+- tighten recorta pausas/silencios dentro de los clips seleccionados (micro-cortes en ranges de la EDL) para hacer el Reel más dinámico, sin eliminar palabras.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -330,7 +334,7 @@ function cmdAnalyze(args) {
   ensureBaseDirs(p);
   if (!exists(p.sourceMp4)) throw new Error(`No existe la fuente: ${p.sourceMp4}. Ejecuta ingest primero.`);
   const force = Boolean(args.force);
-  const language = String(args.language || "es");
+  const language = String(args.language || "auto");
 
   const probe = ffprobeJson(p.sourceMp4);
   const video = (probe.streams || []).find((s) => s.codec_type === "video") || {};
@@ -354,6 +358,15 @@ function cmdAnalyze(args) {
     transcriptionLanguage: language,
   };
   writeJson(p.analysisJson, analysis);
+
+  // Detectar silencios (best effort)
+  try {
+    const silences = detectSilences(p.sourceMp4);
+    writeJson(path.join(p.work, "silences.json"), { slug, createdAt: nowIso(), silences });
+    console.log(`Silencios detectados: ${silences.length}`);
+  } catch (e) {
+    console.warn(`No se pudieron detectar silencios: ${e.message}`);
+  }
 
   // Keyframes / scene changes (best effort)
   ensureDir(p.keyframesDir);
@@ -448,6 +461,24 @@ function parseFps(rate) {
   return round2(a / b);
 }
 
+function detectSilences(file) {
+  const res = run("ffmpeg", ["-v", "info", "-i", file, "-af", "silencedetect=noise=-35dB:d=0.4", "-f", "null", "-"], { stdio: "pipe" });
+  const text = (res.stderr || "") + (res.stdout || "");
+  const silences = [];
+  let currentStart = null;
+  for (const line of text.split(/\r?\n/)) {
+    const startMatch = line.match(/silence_start:\s*([0-9.]+)/);
+    const endMatch = line.match(/silence_end:\s*([0-9.]+)\s*\|/);
+    if (startMatch) currentStart = Number(startMatch[1]);
+    if (endMatch && currentStart !== null) {
+      const end = Number(endMatch[1]);
+      if (end > currentStart) silences.push({ start: round2(currentStart), end: round2(end), duration: round2(end - currentStart) });
+      currentStart = null;
+    }
+  }
+  return silences;
+}
+
 function cmdCaptions(args) {
   const slug = resolveSlug(args);
   const p = pathsFor(slug);
@@ -534,6 +565,11 @@ function cmdSelect(args) {
   const sourceDuration = Number(analysis.duration) || (segments.length ? Math.max(...segments.map((s) => s.end)) : null);
   const candidates = buildCandidates(segments, { maxCandidates: 10, sourceDuration, metadata });
 
+  // Silences info
+  const silencesPath = path.join(p.work, "silences.json");
+  const silencesData = exists(silencesPath) ? readJson(silencesPath, null) : null;
+  const silences = silencesData?.silences || [];
+
   if (!exists(p.candidatesJson) || force) {
     writeJson(p.candidatesJson, {
       slug,
@@ -541,6 +577,7 @@ function cmdSelect(args) {
       source: path.relative(ROOT, p.sourceMp4),
       segmentsCount: segments.length,
       candidates,
+      silences,
       note: "Propuesta heurística inicial. Requiere revisión editorial humana.",
     });
   } else {
@@ -554,7 +591,6 @@ function cmdSelect(args) {
     writeJson(p.edlJson, edl);
     console.log(`EDL creada: ${p.edlJson}`);
   } else {
-    // Enlazar captions.es.json si existe y la EDL aún no tiene subtítulos.
     const edl = readJson(p.edlJson);
     if (!edl.subtitles && exists(p.captionsJson)) {
       edl.subtitles = normalizeCaptions(readJson(p.captionsJson));
@@ -567,8 +603,81 @@ function cmdSelect(args) {
 
   const edl = readJson(p.edlJson);
   const selected = (edl.clips || []).filter((c) => c.selected);
-  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null }));
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null, silences }));
   console.log(`Revisión creada: ${p.reviewMd}`);
+
+  if (args.tighten) {
+    console.log("\nAplicando tighten (micro-cortes de pausas/silencios)...");
+    cmdTighten({ ...args, command: "tighten", force: Boolean(args.force) || Boolean(args.tighten) });
+  }
+}
+
+function cmdTighten(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  ensureBaseDirs(p);
+  if (!exists(p.edlJson)) throw new Error(`No existe EDL: ${p.edlJson}. Ejecuta select primero.`);
+  if (!exists(p.transcriptJson)) throw new Error(`No existe transcript.json: ${p.transcriptJson}. Ejecuta analyze primero.`);
+
+  const dryRun = Boolean(args["dry-run"]);
+  const force = Boolean(args.force);
+  const selectedOnly = !args.all;
+  const minGap = args["min-gap"] !== undefined ? Number(args["min-gap"]) : 0.45;
+  const minSilence = args["min-silence"] !== undefined ? Number(args["min-silence"]) : 0.7;
+  const pad = args.pad !== undefined ? Number(args.pad) : 0.12;
+  const minRange = args["min-range"] !== undefined ? Number(args["min-range"]) : 0.6;
+  for (const [name, val] of [["min-gap", minGap], ["min-silence", minSilence], ["pad", pad], ["min-range", minRange]]) {
+    if (!Number.isFinite(val) || val < 0) throw new Error(`Valor inválido para --${name}: ${args[name]}`);
+  }
+  if (pad * 2 >= minGap) console.log("Aviso: --pad es alto respecto a --min-gap; se aplicarán menos recortes.");
+
+  const edl = readJson(p.edlJson);
+  const raw = readJson(p.transcriptJson);
+  if (raw && raw.error) throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de tighten.`);
+  const words = normalizeTranscript(raw);
+
+  const silencesPath = path.join(p.work, "silences.json");
+  const silencesData = exists(silencesPath) ? readJson(silencesPath, null) : null;
+  const silences = Array.isArray(silencesData?.silences) ? silencesData.silences : [];
+
+  const beforeSelected = (edl.clips || []).filter((c) => c.selected);
+  const beforeDur = round2(beforeSelected.reduce((a, c) => a + clipDuration(c), 0));
+
+  const alreadyTightened = beforeSelected.some((c) => c.tighten && !force);
+  if (alreadyTightened && !dryRun) {
+    console.log("Aviso: algunos clips ya tienen tighten aplicado. Se recalculará sobre los ranges actuales (usa --force para dejar explícito).");
+  }
+
+  const next = tightenEdl(edl, words, silences, { selectedOnly, minGap, minSilence, pad, minRange });
+  next.tightenedAt = nowIso();
+  next.tightenOptions = { minGap, minSilence, pad, minRange, selectedOnly };
+
+  const afterSelected = (next.clips || []).filter((c) => c.selected);
+  const afterDur = round2(afterSelected.reduce((a, c) => a + clipDuration(c), 0));
+  const removed = round2(Math.max(0, beforeDur - afterDur));
+
+  console.log(`Tighten (${selectedOnly ? "clips seleccionados" : "todos los clips"})`);
+  console.log(`- Duración seleccionada: ${beforeDur}s -> ${afterDur}s (recortado ${removed}s)`);
+  for (const clip of afterSelected) {
+    const ranges = Array.isArray(clip.ranges) ? clip.ranges : [];
+    const old = beforeSelected.find((c) => c.id === clip.id);
+    const oldDur = old ? clipDuration(old) : null;
+    console.log(`- ${clip.id}: ${ranges.length} rango(s), ${clipDuration(clip)}s${oldDur !== null ? ` (antes ${oldDur}s)` : ""}`);
+  }
+  if (afterDur > TARGET.maxDuration) {
+    console.log(`Aviso: la duración seleccionada (${afterDur}s) supera ${TARGET.maxDuration}s. Ajusta la EDL antes de componer.`);
+  }
+
+  if (dryRun) {
+    console.log("Dry-run: no se escribió la EDL.");
+    return;
+  }
+
+  writeJson(p.edlJson, next);
+  const selected = (next.clips || []).filter((c) => c.selected);
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: next.source, selectedClips: selected, subtitles: next.subtitles || null, silences }));
+  console.log(`EDL actualizada: ${p.edlJson}`);
+  console.log(`Revisión actualizada: ${p.reviewMd}`);
 }
 
 function cmdCompose(args) {
@@ -585,13 +694,42 @@ function cmdCompose(args) {
   if (errors.length) {
     throw new Error(`EDL inválida:\n- ${errors.join("\n- ")}`);
   }
-  const selected = edl.clips.filter((c) => c.selected).sort((a, b) => a.start - b.start);
-  const total = round2(selected.reduce((a, c) => a + (c.end - c.start), 0));
+  const selected = edl.clips.filter((c) => c.selected).sort((a, b) => {
+    const aStart = Array.isArray(a.ranges) && a.ranges.length ? a.ranges[0].start : (a.start || 0);
+    const bStart = Array.isArray(b.ranges) && b.ranges.length ? b.ranges[0].start : (b.start || 0);
+    return aStart - bStart;
+  });
+  const total = round2(selected.reduce((a, c) => {
+    const ranges = Array.isArray(c.ranges) && c.ranges.length ? c.ranges : [{ start: c.start, end: c.end }];
+    return a + ranges.reduce((s, r) => s + (r.end - r.start), 0);
+  }, 0));
   if (total > TARGET.maxDuration) throw new Error(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
 
   // Prefer captions.es.json (artefacto editable) sobre EDL.subtitles; fallback a EDL.
-  const captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
+  let captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
     : (edl.subtitles ? normalizeCaptions(edl.subtitles) : null);
+  // Si no hay captions y el audio no parece español, generar automáticamente (requiere revisión)
+  if (!captions && exists(p.transcriptJson) && exists(p.analysisJson)) {
+    const analysis = readJson(p.analysisJson, {});
+    const lang = String(analysis.transcriptionLanguage || "es").toLowerCase();
+    if (lang && lang !== "es" && lang !== "auto") {
+      try {
+        const raw = readJson(p.transcriptJson);
+        if (raw && !raw.error) {
+          const words = normalizeTranscript(raw);
+          if (words.length) {
+            const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
+            const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview: true }));
+            captions = { enabled: true, language: "es", sourceLanguage: lang, mode: "headline-then-captions", headlineSeconds: 3, needsReview: true, items };
+            writeJson(p.captionsJson, { version: 1, slug, createdAt: nowIso(), source: path.relative(ROOT, p.sourceMp4), sourceLanguage: lang, language: "es", mode: "headline-then-captions", headlineSeconds: 3, needsReview: true, note: "Generado automáticamente desde transcripción (idioma origen no español). TRADUCE y revisa cada text al español antes de exportar.", items });
+            console.log(`Subtítulos ES generados automáticamente desde transcripción (${lang}). Revisa/traduce en ${p.captionsJson}.`);
+          }
+        }
+      } catch (e) {
+        console.warn(`No se pudieron generar subtítulos automáticos: ${e.message}`);
+      }
+    }
+  }
   if (captions?.enabled && captions.needsReview) {
     console.log("Aviso: los subtítulos están marcados como needsReview=true. Revísalos antes de exportar.");
   }
@@ -622,13 +760,19 @@ function cmdCompose(args) {
   writeText(p.hfIndex, html);
 
   let cursor = 0;
-  selected.forEach((clip, index) => {
-    const duration = round2(clip.end - clip.start);
-    const sceneId = `scene-${index + 1}`;
-    const scene = buildSceneHtml({ clip: { ...clip, sceneId }, sceneStart: cursor, sceneDuration: duration, captions });
-    writeText(path.join(p.hfCompositions, `${sceneId}.html`), scene);
-    cursor = round2(cursor + duration);
-  });
+  let segIdx = 0;
+  for (const clip of selected) {
+    const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
+    for (const r of ranges) {
+      segIdx++;
+      const duration = round2(r.end - r.start);
+      if (duration <= 0) continue;
+      const sceneId = `scene-${segIdx}`;
+      const scene = buildSceneHtml({ clip: { ...clip, sceneId }, sceneStart: cursor, sceneDuration: duration, captions });
+      writeText(path.join(p.hfCompositions, `${sceneId}.html`), scene);
+      cursor = round2(cursor + duration);
+    }
+  }
 
   const captionsLine = captions?.enabled ? `\n- Subtítulos: ${captions.language || "es"} (${captions.mode || "headline-then-captions"}, ${captions.items.length} cues, needsReview=${captions.needsReview})` : "";
   writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s\n- Clips: ${selected.length}${captionsLine}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
@@ -649,8 +793,8 @@ function cmdExport(args) {
   const slug = resolveSlug(args);
   const p = pathsFor(slug);
   const approve = String(args.approve || "");
-  if (approve !== "APROBAR EDICIÓN FINAL") {
-    throw new Error('Exportación bloqueada. Debes pasar --approve "APROBAR EDICIÓN FINAL".');
+  if (approve !== "APROBAR VIDEO") {
+    throw new Error('Exportación bloqueada. Debes pasar --approve "APROBAR VIDEO".');
   }
   if (!exists(p.hfIndex)) throw new Error(`No existe proyecto HyperFrames: ${p.hfIndex}`);
   const edl = exists(p.edlJson) ? readJson(p.edlJson) : null;
@@ -670,6 +814,37 @@ function cmdExport(args) {
   console.log("Renderizando...");
   const render = hyperframes(["render", "--quality", "delivery", "-o", out], { cwd: p.hfDir, stdio: "inherit" });
   if (render.status !== 0) process.exit(render.status || 1);
+
+  console.log("Aplicando loudnorm (ffmpeg)...");
+  const loudTmp = out.replace(/\.mp4$/i, ".loudnorm.tmp.mp4");
+  try {
+    runOrThrow("ffmpeg", [
+      "-y", "-i", out,
+      "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+      "-c:v", "copy",
+      "-c:a", "aac", "-b:a", "192k",
+      "-movflags", "+faststart",
+      loudTmp,
+    ], { stdio: "inherit" });
+    fs.renameSync(loudTmp, out);
+  } catch (e) {
+    if (exists(loudTmp)) fs.rmSync(loudTmp, { force: true });
+    throw new Error(`Fallo aplicando loudnorm: ${e.message}`);
+  }
+
+  console.log("Verificando salida (resolución/fps/duración)...");
+  const probe = ffprobeJson(out);
+  const v = (probe.streams || []).find((s) => s.codec_type === "video") || {};
+  const w = Number(v.width || 0);
+  const h = Number(v.height || 0);
+  const fps = parseFps(v.r_frame_rate || v.avg_frame_rate || "30/1");
+  const dur = Number(probe.format?.duration || 0);
+  const issues = [];
+  if (w !== 1080 || h !== 1920) issues.push(`Resolución ${w}x${h} (esperado 1080x1920)`);
+  if (Math.abs(fps - 30) > 1.5) issues.push(`FPS ${fps} (esperado ~30)`);
+  if (dur > 56) issues.push(`Duración ${round2(dur)}s (>56s)`);
+  if (issues.length) throw new Error(`Verificación fallida:\n- ${issues.join("\n- ")}`);
+
   console.log("Eliminando metadatos del vídeo final...");
   stripMediaMetadata(out);
   console.log(`Exportación final creada: ${out}`);
@@ -685,6 +860,7 @@ function main() {
     if (cmd === "analyze") return cmdAnalyze(args);
     if (cmd === "captions") return cmdCaptions(args);
     if (cmd === "select") return cmdSelect(args);
+    if (cmd === "tighten") return cmdTighten(args);
     if (cmd === "compose") return cmdCompose(args);
     if (cmd === "preview") return cmdPreview(args);
     if (cmd === "export") return cmdExport(args);

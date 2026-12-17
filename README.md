@@ -40,24 +40,31 @@ node scripts/reel.mjs analyze --slug noticia-001
 node scripts/reel.mjs select --slug noticia-001
 ```
 
-4. Revisar/editar `reels/work/noticia-001/edit-decision-list.json` (títulos, timestamps, clips seleccionados, interlocutor).
+4. (Opcional, recomendado) Recortar pausas/silencios para dar más ritmo (micro-cortes en la EDL, sin tocar palabras):
 
-5. Componer el proyecto HyperFrames:
+```bash
+node scripts/reel.mjs tighten --slug noticia-001 --dry-run   # previsualiza
+node scripts/reel.mjs tighten --slug noticia-001             # aplica
+```
+
+5. Revisar/editar `reels/work/noticia-001/edit-decision-list.json` (títulos, timestamps/ranges, clips seleccionados, interlocutor).
+
+6. Componer el proyecto HyperFrames:
 
 ```bash
 node scripts/reel.mjs compose --slug noticia-001
 ```
 
-6. Previsualizar y ajustar manualmente en HyperFrames:
+7. Previsualizar y ajustar manualmente en HyperFrames:
 
 ```bash
 node scripts/reel.mjs preview --slug noticia-001
 ```
 
-7. Exportar solo tras revisión humana:
+8. Exportar solo tras revisión humana:
 
 ```bash
-node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR EDICIÓN FINAL"
+node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR VIDEO"
 ```
 
 ## Salidas
@@ -73,7 +80,7 @@ node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR EDICIÓN FINA
 - No se elimina la marca de agua ni se oculta la procedencia.
 - Los comandos no sobrescriben cambios manuales salvo `--force`.
 - La EDL (`edit-decision-list.json`) es la fuente de verdad editorial.
-- La exportación final exige aprobación explícita: `APROBAR EDICIÓN FINAL`.
+- La exportación final exige aprobación explícita: `APROBAR VIDEO`.
 
 ## Pruebas
 

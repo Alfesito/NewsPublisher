@@ -22,7 +22,7 @@ Usa esta skill cuando el usuario quiera crear o continuar un Reel político en e
 5. Crear o actualizar `edit-decision-list.json` sin borrar decisiones manuales.
 6. Ejecutar `node scripts/reel.mjs compose --slug <slug>`.
 7. Abrir preview con HyperFrames y pedir revisión humana.
-8. Exportar solo con `APROBAR EDICIÓN FINAL`.
+8. Exportar solo con `APROBAR VIDEO`.
 
 ## Reglas
 
@@ -31,5 +31,6 @@ Usa esta skill cuando el usuario quiera crear o continuar un Reel político en e
 - Usar `source-metadata.json`, `brief.md` y el título/descripción de la fuente como contexto para proponer `speaker`, `location` y `headline`; nunca inventar.
 - Cada clip debe incluir contexto visible: `speaker` + `location` (si es posible) arriba, y `headline` (resumen corto de lo ocurrido/lo que piensa) abajo.
 - El `headline` debe resumir el tramo seleccionado, no solo sus primeras palabras.
+- Revisar `silences.json` y el ritmo: si hay pausas largas de pensamiento, proponer micro-cortes con `ranges` en la EDL (varios tramos) para mejorar fluidez, sin cortar a mitad de frase.
 - Antes de componer, valida que la suma de clips seleccionados no supere 55 s.
-- Antes de exportar, ejecuta `node scripts/reel.mjs export ... --approve "APROBAR EDICIÓN FINAL"`.
+- Antes de exportar, ejecuta `node scripts/reel.mjs export ... --approve "APROBAR VIDEO"`.

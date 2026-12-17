@@ -353,11 +353,10 @@ export function buildEdl({ source, candidates, subtitles = null }) {
     format: { ...TARGET },
     createdAt: nowIso(),
     approved: false,
-    approvalPhraseRequired: "APROBAR EDICIÓN FINAL",
+    approvalPhraseRequired: "APROBAR VIDEO",
     clips: candidates.map((c) => ({
       id: c.id,
-      start: c.start,
-      end: c.end,
+      ...(Array.isArray(c.ranges) && c.ranges.length ? { ranges: c.ranges } : { start: c.start, end: c.end }),
       duration: c.duration,
       speaker: c.speaker || "Interlocutor desconocido",
       location: c.location || "",
@@ -390,10 +389,21 @@ export function validateEdl(edl) {
   if (selected.length === 0) errors.push("No hay clips seleccionados.");
   let total = 0;
   for (const clip of edl.clips || []) {
-    if (typeof clip.start !== "number" || typeof clip.end !== "number") errors.push(`${clip.id || "clip"}: timestamps inválidos.`);
-    if (clip.end <= clip.start) errors.push(`${clip.id || "clip"}: fin debe ser mayor que inicio.`);
+    const ranges = Array.isArray(clip.ranges) && clip.ranges.length
+      ? clip.ranges
+      : (typeof clip.start === "number" && typeof clip.end === "number" ? [{ start: clip.start, end: clip.end }] : null);
+    if (!ranges) {
+      errors.push(`${clip.id || "clip"}: faltan timestamps/ranges.`);
+      continue;
+    }
+    let clipDur = 0;
+    for (const r of ranges) {
+      if (typeof r.start !== "number" || typeof r.end !== "number") { errors.push(`${clip.id || "clip"}: rango inválido.`); continue; }
+      if (r.end <= r.start) { errors.push(`${clip.id || "clip"}: fin <= inicio en rango.`); continue; }
+      clipDur += (r.end - r.start);
+    }
     if (!clip.title || !String(clip.title).trim()) errors.push(`${clip.id || "clip"}: falta título.`);
-    if (clip.selected) total += clip.end - clip.start;
+    if (clip.selected) total += clipDur;
   }
   total = round2(total);
   if (total > TARGET.maxDuration) errors.push(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
@@ -424,21 +434,28 @@ export function escapeHtml(s) {
 }
 
 export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips, captions = null }) {
-  const total = round2(selectedClips.reduce((acc, c) => acc + (c.end - c.start), 0));
-  let cursor = 0;
-  const scenes = selectedClips.map((clip, index) => {
-    const duration = round2(clip.end - clip.start);
-    const sceneId = `scene-${index + 1}`;
-    const start = round2(cursor);
-    cursor = round2(cursor + duration);
-    return { ...clip, sceneId, timelineStart: start, duration, index: index + 1 };
-  });
-
   const captionConfig = captions ? normalizeCaptions(captions) : null;
   const captionMode = captionConfig?.mode || "headline-then-captions";
   const headlineSeconds = captionConfig?.headlineSeconds ?? 3;
 
-  const sceneHosts = scenes
+  // Expand ranges
+  const segments = [];
+  let cursor = 0;
+  let segIndex = 0;
+  for (const clip of selectedClips) {
+    const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
+    for (const r of ranges) {
+      segIndex++;
+      const dur = round2(r.end - r.start);
+      if (dur <= 0) continue;
+      const sceneId = `scene-${segIndex}`;
+      segments.push({ ...clip, sceneId, timelineStart: round2(cursor), duration: dur, sourceStart: r.start, sourceEnd: r.end, index: segIndex });
+      cursor = round2(cursor + dur);
+    }
+  }
+  const total = round2(cursor);
+
+  const sceneHosts = segments
     .map(
       (s) => `      <div
         id="${s.sceneId}"
@@ -457,7 +474,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
           headline: s.headline || s.title || "",
           speaker: s.speaker || "Interlocutor desconocido",
           location: s.location || "",
-          sourceStart: s.start,
+          sourceStart: s.sourceStart,
           titlePosition: s.titlePosition || "bottom",
           headlineSeconds: (captionConfig?.enabled && captionMode === "headline-then-captions") ? headlineSeconds : 9999,
           subtitleMode: (captionConfig?.enabled ? captionMode : "none"),
@@ -466,14 +483,14 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     )
     .join("\n");
 
-  const videoClips = scenes
+  const videoClips = segments
     .map(
       (s) => `      <video
         id="video-${s.index}"
         class="clip"
         data-start="${s.timelineStart}"
         data-duration="${s.duration}"
-        data-media-start="${s.start}"
+        data-media-start="${s.sourceStart}"
         data-track-index="0"
         data-has-audio="true"
         playsinline
@@ -487,10 +504,14 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
   let captionClips = "";
   if (captionConfig?.enabled && captionConfig.items.length) {
     const blocks = [];
-    for (const s of scenes) {
-      const cues = captionsForClip(captionConfig, s, s.timelineStart);
+    for (const s of segments) {
+      const cueSource = { start: s.sourceStart, end: s.sourceEnd };
+      const cues = captionsForClip(captionConfig, cueSource, s.timelineStart);
+      const headlineOutAt = (captionMode === "headline-then-captions")
+        ? Math.min(Math.max(0.8, headlineSeconds), Math.max(0.8, s.duration - 0.1))
+        : 0;
       const minStart = (captionMode === "headline-then-captions")
-        ? round2(s.timelineStart + Math.min(headlineSeconds, Math.max(0, s.duration - 0.5)))
+        ? round2(s.timelineStart + headlineOutAt)
         : s.timelineStart;
       for (let i = 0; i < cues.length; i++) {
         const cue = { ...cues[i] };
@@ -522,7 +543,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
       html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
       #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: Inter, Arial, sans-serif; }
       .brand {
-        position: absolute; left: 64px; top: 200px; z-index: 100;
+        position: absolute; left: 64px; top: 210px; z-index: 100;
         background: #d71920; color: #fff; padding: 10px 16px;
         font-size: 28px; font-weight: 800; letter-spacing: 0.04em;
       }
@@ -590,7 +611,7 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = nul
         #root { position:absolute; inset:0; width:${TARGET.width}px; height:${TARGET.height}px; overflow:hidden; pointer-events:none; }
         .gradient-top { position:absolute; left:0; right:0; top:0; height:420px; background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0) 100%); }
         .gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:760px; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.68) 100%); }
-        .top { position:absolute; left:64px; right:140px; top:268px; }
+        .top { position:absolute; left:64px; right:140px; top:130px; }
         .bottom { position:absolute; left:64px; right:140px; bottom:360px; }
         .inner { display:flex; flex-direction:column; gap:14px; }
         .speaker {
@@ -636,8 +657,193 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = nul
 `;
 }
 
-export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = null }) {
-  const total = round2(selectedClips.reduce((a, c) => a + (c.end - c.start), 0));
+function normalizeRanges(clip) {
+  if (Array.isArray(clip.ranges) && clip.ranges.length) {
+    return clip.ranges
+      .map((r) => ({ start: Number(r.start), end: Number(r.end) }))
+      .filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+      .sort((a, b) => a.start - b.start);
+  }
+  if (typeof clip.start === "number" && typeof clip.end === "number" && clip.end > clip.start) {
+    return [{ start: Number(clip.start), end: Number(clip.end) }];
+  }
+  return [];
+}
+
+function mergeIntervals(intervals) {
+  if (!intervals.length) return [];
+  const sorted = intervals
+    .map((r) => ({ start: Number(r.start), end: Number(r.end) }))
+    .filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+    .sort((a, b) => a.start - b.start);
+  const out = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    const last = out[out.length - 1];
+    const cur = sorted[i];
+    if (cur.start <= last.end + 0.001) last.end = Math.max(last.end, cur.end);
+    else out.push({ ...cur });
+  }
+  return out;
+}
+
+function subtractInterval(window, cut) {
+  // cut is an interval to remove (already padded/validated)
+  const out = [];
+  const a = { start: window.start, end: window.end };
+  const b = { start: Math.max(a.start, cut.start), end: Math.min(a.end, cut.end) };
+  if (b.end <= b.start) return [a];
+  if (b.start > a.start + 0.001) out.push({ start: a.start, end: b.start });
+  if (b.end < a.end - 0.001) out.push({ start: b.end, end: a.end });
+  return out.filter((r) => r.end - r.start > 0.001);
+}
+
+export function computeTightRanges(window, words, silences, opts = {}) {
+  const minGap = Number.isFinite(opts.minGap) ? opts.minGap : 0.45;
+  const minSilence = Number.isFinite(opts.minSilence) ? opts.minSilence : 0.7;
+  const pad = Number.isFinite(opts.pad) ? opts.pad : 0.12;
+  const minRange = Number.isFinite(opts.minRange) ? opts.minRange : 0.6;
+
+  const start = Number(window.start);
+  const end = Number(window.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+
+  // Speech intervals from transcript words that overlap this window.
+  const speech = (words || [])
+    .map((w) => ({ start: Number(w.start), end: Number(w.end) }))
+    .filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start)
+    .map((w) => ({ start: Math.max(start, w.start), end: Math.min(end, w.end) }))
+    .filter((w) => w.end - w.start > 0.01);
+  speech.sort((a, b) => a.start - b.start);
+
+  const dead = [];
+
+  // Word gaps (primary signal: no se dice nada).
+  if (speech.length) {
+    if (speech[0].start - start >= minGap) dead.push({ start, end: speech[0].start, reason: "gap" });
+    for (let i = 1; i < speech.length; i++) {
+      const prev = speech[i - 1];
+      const cur = speech[i];
+      const gap = cur.start - prev.end;
+      if (gap >= minGap) dead.push({ start: prev.end, end: cur.start, reason: "gap" });
+    }
+    const last = speech[speech.length - 1];
+    if (end - last.end >= minGap) dead.push({ start: last.end, end, reason: "gap" });
+  } else {
+    // No words in window: only cut if silencedetect confirms silence (conservative).
+    // (Handled below by silences.)
+  }
+
+  // Silencedetect intervals (secondary): cut only when they don't overlap speech.
+  for (const s of silences || []) {
+    const ss = Number(s.start);
+    const se = Number(s.end);
+    const dur = Number(s.duration) || (se - ss);
+    if (!Number.isFinite(ss) || !Number.isFinite(se) || se <= ss) continue;
+    if (dur < minSilence) continue;
+    const overlapStart = Math.max(start, ss);
+    const overlapEnd = Math.min(end, se);
+    if (overlapEnd - overlapStart < minSilence) continue;
+    const overlapsSpeech = speech.some((w) => w.start < overlapEnd - 0.02 && w.end > overlapStart + 0.02);
+    if (!overlapsSpeech) dead.push({ start: overlapStart, end: overlapEnd, reason: "silence" });
+  }
+
+  // Apply cuts with padding, conservatively.
+  let keep = [{ start, end }];
+  const mergedDead = mergeIntervals(dead);
+  for (const d of mergedDead) {
+    const cut = { start: d.start + pad, end: d.end - pad };
+    if (cut.end - cut.start < 0.05) continue;
+    const next = [];
+    for (const w of keep) next.push(...subtractInterval(w, cut));
+    // Avoid creating tiny fragments: if a cut would create a too-small range, skip that cut.
+    const filtered = next.filter((r) => r.end - r.start >= minRange);
+    if (filtered.length === 0) {
+      // keep original keep; don't overcut
+      continue;
+    }
+    // If we lost too much to tiny fragments, only accept if major ranges remain.
+    const lostTiny = next.some((r) => r.end - r.start > 0.001 && r.end - r.start < minRange);
+    if (lostTiny) {
+      // Re-apply but keep tiny fragments attached by skipping this cut when it fragments badly.
+      // Simple heuristic: accept filtered result (drops tiny residuals) if it covers most.
+      const keptDur = filtered.reduce((a, r) => a + (r.end - r.start), 0);
+      const prevDur = keep.reduce((a, r) => a + (r.end - r.start), 0);
+      if (keptDur < prevDur * 0.4) continue;
+      keep = filtered;
+    } else {
+      keep = next;
+    }
+  }
+
+  keep = mergeIntervals(keep)
+    .map((r) => ({ start: round2(Math.max(start, r.start)), end: round2(Math.min(end, r.end)) }))
+    .filter((r) => r.end - r.start >= 0.2);
+
+  if (!keep.length) return [{ start: round2(start), end: round2(end) }];
+  return keep;
+}
+
+export function tightenEdl(edl, words, silences, opts = {}) {
+  const selectedOnly = opts.selectedOnly !== false;
+  const clips = (edl.clips || []).map((clip) => {
+    if (selectedOnly && !clip.selected) return { ...clip };
+    const windows = normalizeRanges(clip);
+    if (!windows.length) return { ...clip };
+    const newRanges = [];
+    for (const w of windows) {
+      const tightened = computeTightRanges(w, words, silences, opts);
+      for (const r of tightened) newRanges.push(r);
+    }
+    const merged = mergeIntervals(newRanges).map((r) => ({ start: round2(r.start), end: round2(r.end) }));
+    if (!merged.length) return { ...clip };
+    const duration = round2(merged.reduce((a, r) => a + (r.end - r.start), 0));
+    const oldDuration = clipDuration(clip);
+    const removed = round2(Math.max(0, oldDuration - duration));
+    const note = removed >= 0.2 ? `Auto-tighten: recortados ${removed}s de pausas/silencios.` : null;
+    const warnings = Array.isArray(clip.warnings) ? [...clip.warnings] : [];
+    if (note && !warnings.some((w) => w.includes("Auto-tighten"))) warnings.push(note);
+    return {
+      ...clip,
+      ranges: merged,
+      start: merged[0].start,
+      end: merged[merged.length - 1].end,
+      duration,
+      warnings,
+      tighten: {
+        appliedAt: nowIso(),
+        removedSeconds: removed,
+        rangeCount: merged.length,
+        options: {
+          minGap: Number.isFinite(opts.minGap) ? opts.minGap : 0.45,
+          minSilence: Number.isFinite(opts.minSilence) ? opts.minSilence : 0.7,
+          pad: Number.isFinite(opts.pad) ? opts.pad : 0.12,
+        },
+      },
+    };
+  });
+
+  const selected = clips.filter((c) => c.selected);
+  return {
+    ...edl,
+    clips,
+    summary: {
+      ...(edl.summary || {}),
+      candidateCount: clips.length,
+      selectedCount: selected.length,
+      selectedDuration: round2(selected.reduce((a, c) => a + clipDuration(c), 0)),
+    },
+  };
+}
+
+export function clipDuration(clip) {
+  const ranges = Array.isArray(clip.ranges) && clip.ranges.length
+    ? clip.ranges
+    : (typeof clip.start === "number" && typeof clip.end === "number" ? [{ start: clip.start, end: clip.end }] : []);
+  return round2(ranges.reduce((a, r) => a + Math.max(0, (Number(r.end) || 0) - (Number(r.start) || 0)), 0));
+}
+
+export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = null, silences = [] }) {
+  const total = round2(selectedClips.reduce((a, c) => a + clipDuration(c), 0));
   const lines = [
     `# Revisión editorial — ${slug}`,
     "",
@@ -648,10 +854,15 @@ export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = n
     "",
   ];
   for (const clip of selectedClips) {
-    lines.push(`- ${clip.id} [${secondsToClock(clip.start)}-${secondsToClock(clip.end)}] ${clip.speaker || "desconocido"}: ${clip.title}`);
+    const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
+    const rangeStr = ranges.map((r) => `${secondsToClock(r.start)}-${secondsToClock(r.end)}`).join(", ");
+    const cutInfo = Array.isArray(clip.ranges) && clip.ranges.length > 1 ? ` (${clip.ranges.length} cortes, ${clipDuration(clip)}s)` : "";
+    lines.push(`- ${clip.id} [${rangeStr}]${cutInfo} ${clip.speaker || "desconocido"}: ${clip.title}`);
     lines.push(`  - Motivo: ${clip.reason || ""}`);
     lines.push(`  - Contexto: ${clip.contextNeeded || "Revisar"}`);
     if (clip.warnings?.length) lines.push(`  - Advertencias: ${clip.warnings.join(" ")}`);
+    const hlWords = String(clip.headline || clip.title || "").trim().split(/\s+/).filter(Boolean).length;
+    if (hlWords > 12) lines.push(`  - ⚠️ Headline tiene ${hlWords} palabras (recomendado <= 12).`);
   }
   if (subtitles && subtitles.enabled) {
     const subs = normalizeCaptions(subtitles);
@@ -663,7 +874,20 @@ export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = n
     lines.push(`- Cues: ${subs.items.length}`);
     lines.push(`- Revisión de traducción pendiente: ${subs.needsReview ? "sí" : "no"}`);
   }
+  if (Array.isArray(silences) && silences.length) {
+    const longSilences = silences.filter((s) => (s.duration || 0) >= 0.8);
+    if (longSilences.length) {
+      lines.push("", "## Silencios detectados (sugerencias)", "");
+      for (const s of longSilences.slice(0, 10)) {
+        lines.push(`- ${secondsToClock(s.start)}–${secondsToClock(s.end)} (${s.duration}s)`);
+      }
+      if (longSilences.length > 10) lines.push(`- …y ${longSilences.length - 10} más.`);
+    }
+  }
   lines.push("", "## Checklist antes de aprobar", "");
+  lines.push("- [ ] ¿El primer segundo engancha? (inicio con frase fuerte/conflicto o gancho claro)");
+  lines.push("- [ ] ¿Headline <= 12 palabras? (revisar cada clip)");
+  lines.push("- [ ] ¿Hay silencios largos? (considerar recortes en EDL si aplica)");
   lines.push("- [ ] Los títulos son fieles a las declaraciones.");
   lines.push("- [ ] Los cortes conservan contexto suficiente.");
   lines.push("- [ ] Los subtítulos/títulos no tapan información relevante.");
@@ -674,6 +898,6 @@ export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = n
     lines.push("- [ ] La traducción de subtítulos es fiel al audio original y está revisada.");
     lines.push("- [ ] Los subtítulos aparecen después del headline y son legibles en móvil.");
   }
-  lines.push("", "Exportación final solo con: `APROBAR EDICIÓN FINAL`", "");
+  lines.push("", "Exportación final solo con: `APROBAR VIDEO`", "");
   return lines.join("\n");
 }

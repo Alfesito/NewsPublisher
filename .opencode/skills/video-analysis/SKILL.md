@@ -18,14 +18,17 @@ Usa esta skill para inspeccionar una fuente, transcribirla y preparar candidatos
 - `reels/work/<slug>/transcript.json`
 - `reels/work/<slug>/keyframes/`
 - `reels/work/<slug>/candidates.json`
+- `reels/work/<slug>/silences.json` (si está disponible)
 
 ## Procedimiento
 
 1. Obtener metadatos técnicos con FFprobe.
 2. Detectar cambios de escena y extraer fotogramas con FFmpeg.
-3. Transcribir con `npx hyperframes transcribe <video> --model small --language es --out reels/work/<slug>/transcript.json`.
-4. Leer la transcripción completa antes de proponer cortes.
-5. Proponer fragmentos con: inicio, fin, duración, interlocutor, ubicación (si es posible), cita literal, motivo, titular/resumen (`headline`), confianza, contexto y advertencias.
+3. Detectar silencios (silencedetect) y guardar sugerencias en `silences.json` cuando sea útil.
+4. Transcribir con `npx hyperframes transcribe <video> --model small --language es --out reels/work/<slug>/transcript.json` (o idioma indicado).
+5. Leer la transcripción completa antes de proponer cortes.
+6. Revisar `silences.json`: proponer micro-cortes (rangos en EDL) para quitar pausas largas de “pensando” que resten ritmo, sin cortar a mitad de frase.
+7. Proponer fragmentos con: inicio, fin (o rangos), duración, interlocutor, ubicación (si es posible), cita literal, motivo, titular/resumen (`headline`), confianza, contexto y advertencias.
 
 ## Criterios de texto
 
@@ -40,4 +43,5 @@ Usa esta skill para inspeccionar una fuente, transcribirla y preparar candidatos
 - No priorizar polémica por defecto.
 - No unir frases separadas si cambia el sentido.
 - Conservar contexto suficiente.
+- Evitar pausas largas de silencio que rompan el ritmo; usar micro-cortes (rangos) cuando mejore la fluidez.
 - Si el interlocutor no es identificable con certeza, marcarlo como `desconocido` y añadir advertencia.

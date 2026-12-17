@@ -23,7 +23,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 5. **EDL**: `edit-decision-list.json` es la fuente de verdad editorial.
 6. **Composición**: proyecto HyperFrames vertical 1080x1920, 30 fps.
 7. **Revisión humana**: preview y edición manual.
-8. **Exportación**: solo tras aprobación explícita `APROBAR EDICIÓN FINAL`.
+8. **Exportación**: solo tras aprobación explícita `APROBAR VIDEO`.
 
 ## Comandos principales
 
@@ -33,10 +33,11 @@ node scripts/reel.mjs ingest --slug noticia-001 --url "https://..."
 node scripts/reel.mjs ingest --slug noticia-001 --file /ruta/video.mp4
 node scripts/reel.mjs analyze --slug noticia-001 [--language es|auto|en|...]
 node scripts/reel.mjs captions --slug noticia-001 --from en --headline-seconds 3
-node scripts/reel.mjs select --slug noticia-001
+node scripts/reel.mjs select --slug noticia-001 [--tighten]
+node scripts/reel.mjs tighten --slug noticia-001 [--min-gap 0.45] [--min-silence 0.7] [--pad 0.12] [--dry-run]
 node scripts/reel.mjs compose --slug noticia-001
 node scripts/reel.mjs preview --slug noticia-001
-node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR EDICIÓN FINAL"
+node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR VIDEO"
 ```
 
 ## Estructura de trabajo
@@ -50,6 +51,7 @@ node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR EDICIÓN FINA
 - No sobrescribir cambios manuales. Los comandos que regeneran artefactos deben preservar archivos existentes salvo `--force`.
 - La EDL guarda selecciones y ajustes editoriales; el proyecto HyperFrames es la composición editable.
 - Los textos en pantalla deben ser fieles, breves y legibles en móvil.
+- Ritmo y micro-cortes: revisar `silences.json` (si existe) y las pausas largas donde el interlocutor solo piensa. Se pueden hacer micro-cortes (editar `ranges` en la EDL) para eliminar silencios incómodos y mejorar fluidez, sin cortar a mitad de frase ni cambiar el sentido.
 - Formato de textos:
   - **Arriba (contexto)**: quién habla y dónde, si es posible (`speaker` + `location`). Si no se sabe, usar `Interlocutor desconocido` y omitir lugar.
   - **Abajo (mensaje)**: una frase corta que resuma qué ha pasado o qué piensa/defiende el protagonista (`headline`).
