@@ -1,0 +1,389 @@
+{
+  "slug": "wlongszr9d0",
+  "createdAt": "2026-12-18T09:05:25.073Z",
+  "source": "reels/incoming/wlongszr9d0/source/source.mp4",
+  "segmentsCount": 11,
+  "candidates": [
+    {
+      "id": "clip-010",
+      "start": 101.03,
+      "end": 116.12,
+      "duration": 15.09,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Ytambién a los presidentes del Parlamento que siempre han sentido el deuda democrática, el deuda democrática de venir a visitar a sus diputados al exili, el presidente Torrent, el presidente Borrasco y a la presidenta Ry el presidente Rull.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Ytambién a los presidentes del Parlamento que siempre han sentido el deuda democrática, el d...",
+      "headline": "Ytambién a los presidentes del Parlamento que siempre han sentido el deuda democrática, el d...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 7,
+      "selected": true
+    },
+    {
+      "id": "clip-007",
+      "start": 60.64,
+      "end": 73.51,
+      "duration": 12.87,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Todos ustedes tendrán ahora, tendrán ahora la asociación de control del presidente y del gobierno y la han de poder hacer sin interferencias, de manera que me dispenserán que después de las meves palabras no los acompañe.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Todos ustedes tendrán ahora, tendrán ahora la asociación de control del presidente y del gob...",
+      "headline": "Todos ustedes tendrán ahora, tendrán ahora la asociación de control del presidente y del gob...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 6,
+      "selected": false
+    },
+    {
+      "id": "clip-008",
+      "start": 73.63,
+      "end": 93.51,
+      "duration": 19.88,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Para acabar, voy a agrair a todo el meu grupo parlamentario la paciencia que ha tenido al llar de todos estos años por las molestias de haber hagut de viajar soví en la Vélgica para reuniones, de reuniones de grupos que se habrían hagut de hacer aquí en este edificio, y voy a agrair de una manera especial a los presidentes del grupo, Primero Albert Batet y",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Para acabar, voy a agrair a todo el meu grupo parlamentario la paciencia que ha tenido al ll...",
+      "headline": "Para acabar, voy a agrair a todo el meu grupo parlamentario la paciencia que ha tenido al ll...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 5,
+      "selected": false
+    },
+    {
+      "id": "clip-001",
+      "start": 0.4,
+      "end": 19.76,
+      "duration": 19.36,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Después de 9 años físicamente, pero no pas mentalmente, fuera del país, me siento la necesidad de emprender un proceso de reinmersión a la nueva realidad humana de la Cataluña de hoy y poder de esta manera contribuir como un mes los esfuerzos que cala adrezar colectivamente para consolidar una alternativa a la actual deriva de caden, una",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Después de 9 años físicamente, pero no pas mentalmente, fuera del país, me siento la necesid...",
+      "headline": "Después de 9 años físicamente, pero no pas mentalmente, fuera del país, me siento la necesid...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 4,
+      "selected": false
+    },
+    {
+      "id": "clip-004",
+      "start": 35.67,
+      "end": 55.63,
+      "duration": 19.96,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Los cons y debats son imprescindibles en un sistema democrático, pero ahora que se ha tancado el ciclo que me va a portar el exili, entro en una nueva etapa y para eso hoy es el meu derredir como diputat de la actual legislatura, tal como he comunicado a los responsables del meu grupo parlamentario y ahora ratifico davant de todos",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Los cons y debats son imprescindibles en un sistema democrático, pero ahora que se ha tancad...",
+      "headline": "Los cons y debats son imprescindibles en un sistema democrático, pero ahora que se ha tancad...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 3,
+      "selected": false
+    },
+    {
+      "id": "clip-002",
+      "start": 19.97,
+      "end": 25.96,
+      "duration": 5.99,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "alternativa de redresamiento nacional de autoestima, de ambición y de esperanza.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Alternativa de redresamiento nacional de autoestima, de ambición y de esperanza.",
+      "headline": "Alternativa de redresamiento nacional de autoestima, de ambición y de esperanza.",
+      "titlePosition": "bottom",
+      "confidence": "baja",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 1,
+      "selected": false
+    },
+    {
+      "id": "clip-003",
+      "start": 26.37,
+      "end": 35.56,
+      "duration": 9.19,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Personalmente, en esta etapa sé que me cal, a corte termini, más carré que escó, más diálico en los ciudadanos que debats parlamentaris.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Personalmente, en esta etapa sé que me cal, a corte termini, más carré que escó, más diálico...",
+      "headline": "Personalmente, en esta etapa sé que me cal, a corte termini, más carré que escó, más diálico...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 1,
+      "selected": false
+    },
+    {
+      "id": "clip-009",
+      "start": 93.51,
+      "end": 100.96,
+      "duration": 7.45,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "ahora la Mónica Sales, que han batllado por aquella anomalía democrática que hemos patido no afecte el buen trabajo de la equipo.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Ahora la Mónica Sales, que han batllado por aquella anomalía democrática que hemos patido no...",
+      "headline": "Ahora la Mónica Sales, que han batllado por aquella anomalía democrática que hemos patido no...",
+      "titlePosition": "bottom",
+      "confidence": "media",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 1,
+      "selected": false
+    },
+    {
+      "id": "clip-011",
+      "start": 116.52,
+      "end": 120.52,
+      "duration": 4,
+      "speaker": "Interlocutor desconocido",
+      "location": "",
+      "quote": "Señores y señores, visca la terra y visca que te voy a lliure.",
+      "reason": "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
+      "title": "Señores y señores, visca la terra y visca que te voy a lliure.",
+      "headline": "Señores y señores, visca la terra y visca que te voy a lliure.",
+      "titlePosition": "bottom",
+      "confidence": "baja",
+      "contextNeeded": "Verificar contexto completo antes de publicar.",
+      "warnings": [
+        "Interlocutor no identificado automáticamente.",
+        "Ubicación no verificada; dejar vacía si no se confirma.",
+        "Revisar fidelidad y contexto de la declaración."
+      ],
+      "score": 0,
+      "selected": false
+    }
+  ],
+  "silences": [
+    {
+      "start": 0,
+      "end": 0.41,
+      "duration": 0.41
+    },
+    {
+      "start": 4.1,
+      "end": 4.69,
+      "duration": 0.58
+    },
+    {
+      "start": 13.01,
+      "end": 13.64,
+      "duration": 0.63
+    },
+    {
+      "start": 15.85,
+      "end": 16.3,
+      "duration": 0.44
+    },
+    {
+      "start": 17.79,
+      "end": 18.19,
+      "duration": 0.4
+    },
+    {
+      "start": 21.5,
+      "end": 22.13,
+      "duration": 0.63
+    },
+    {
+      "start": 23.61,
+      "end": 24.02,
+      "duration": 0.41
+    },
+    {
+      "start": 24.75,
+      "end": 26.01,
+      "duration": 1.26
+    },
+    {
+      "start": 29.2,
+      "end": 29.65,
+      "duration": 0.44
+    },
+    {
+      "start": 31.11,
+      "end": 31.71,
+      "duration": 0.6
+    },
+    {
+      "start": 34.53,
+      "end": 35.62,
+      "duration": 1.08
+    },
+    {
+      "start": 41.84,
+      "end": 43.38,
+      "duration": 1.53
+    },
+    {
+      "start": 45.49,
+      "end": 46.11,
+      "duration": 0.61
+    },
+    {
+      "start": 49.06,
+      "end": 49.53,
+      "duration": 0.46
+    },
+    {
+      "start": 50.55,
+      "end": 50.96,
+      "duration": 0.41
+    },
+    {
+      "start": 52.84,
+      "end": 53.25,
+      "duration": 0.41
+    },
+    {
+      "start": 55.76,
+      "end": 56.74,
+      "duration": 0.99
+    },
+    {
+      "start": 59.69,
+      "end": 60.72,
+      "duration": 1.03
+    },
+    {
+      "start": 61.94,
+      "end": 62.35,
+      "duration": 0.4
+    },
+    {
+      "start": 64.67,
+      "end": 65.17,
+      "duration": 0.5
+    },
+    {
+      "start": 68.08,
+      "end": 68.86,
+      "duration": 0.78
+    },
+    {
+      "start": 72.1,
+      "end": 73.61,
+      "duration": 1.5
+    },
+    {
+      "start": 75.71,
+      "end": 76.27,
+      "duration": 0.56
+    },
+    {
+      "start": 78.81,
+      "end": 79.79,
+      "duration": 0.98
+    },
+    {
+      "start": 80.94,
+      "end": 81.72,
+      "duration": 0.78
+    },
+    {
+      "start": 84.41,
+      "end": 85.18,
+      "duration": 0.78
+    },
+    {
+      "start": 92.27,
+      "end": 93.38,
+      "duration": 1.11
+    },
+    {
+      "start": 97.62,
+      "end": 98.12,
+      "duration": 0.5
+    },
+    {
+      "start": 99.97,
+      "end": 101.02,
+      "duration": 1.05
+    },
+    {
+      "start": 102.96,
+      "end": 103.7,
+      "duration": 0.75
+    },
+    {
+      "start": 106.01,
+      "end": 106.74,
+      "duration": 0.73
+    },
+    {
+      "start": 114.24,
+      "end": 114.71,
+      "duration": 0.47
+    },
+    {
+      "start": 115.48,
+      "end": 116.15,
+      "duration": 0.67
+    },
+    {
+      "start": 117.13,
+      "end": 118.1,
+      "duration": 0.97
+    },
+    {
+      "start": 118.78,
+      "end": 119.27,
+      "duration": 0.49
+    },
+    {
+      "start": 120.14,
+      "end": 120.56,
+      "duration": 0.42
+    }
+  ],
+  "note": "Propuesta heurística inicial. Requiere revisión editorial humana."
+}

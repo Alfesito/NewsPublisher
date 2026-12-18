@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+  <body>
+    <template>
+      <style>
+        #root { position:absolute; inset:0; width:1080px; height:1920px; overflow:hidden; pointer-events:none; }
+        .gradient-top { position:absolute; left:0; right:0; top:0; height:420px; background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0) 100%); }
+        .gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:760px; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.68) 100%); }
+        .top { position:absolute; left:96px; right:180px; top:320px; }
+        .bottom { position:absolute; left:96px; right:180px; bottom:460px; }
+        .inner { display:flex; flex-direction:column; gap:14px; }
+        .speaker {
+          align-self:flex-start;
+          background: rgba(0,0,0,0.72); color:#fff;
+          padding:12px 16px; font-size:28px; font-weight:700; line-height:1.2;
+          max-width: 100%;
+        }
+        .headline {
+          background: rgba(0,0,0,0.80); color:#fff;
+          padding:22px 24px; font-size:44px; line-height:1.15; font-weight:800;
+          box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+        }
+      </style>
+      <div id="root" data-composition-id="scene-3" data-width="1080" data-height="1920">
+        <div id="scene-3-gradient-top" class="gradient-top clip" data-start="0" data-duration="6.22"></div>
+        <div id="scene-3-gradient-bottom" class="gradient-bottom clip" data-start="0" data-duration="6.22"></div>
+        <div id="scene-3-top" class="top clip" data-start="0" data-duration="6.22">
+          <div id="scene-3-top-inner" class="inner">
+            <div id="scene-3-speaker" class="speaker">Carles Puigdemont · Parlament de Catalunya</div>
+          </div>
+        </div>
+
+        <div id="scene-3-bottom" class="bottom clip" data-start="0" data-duration="6.22">
+          <div id="scene-3-bottom-inner" class="inner">
+            <div id="scene-3-headline" class="headline">Puigdemont renuncia a su escaño: &quot;Se ha cerrado el ciclo que me llevó al exilio&quot;</div>
+          </div>
+        </div>
+      </div>
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+        tl.fromTo("#scene-3-top-inner", { opacity: 0, y: -24 }, { opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }, 0);
+        tl.to("#scene-3-top-inner", { opacity: 0, duration: 0.22, ease: "power2.in" }, Math.max(0.4, 6.22 - 0.22));
+        tl.fromTo("#scene-3-bottom-inner", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 0.06);
+        tl.to("#scene-3-bottom-inner", { opacity: 0, duration: 0.25, ease: "power2.in" }, 5.97);
+        window.__timelines["scene-3"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

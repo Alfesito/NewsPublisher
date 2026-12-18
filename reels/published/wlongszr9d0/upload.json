@@ -1,0 +1,22 @@
+{
+  "id": "eAeV4Gsdc9U",
+  "url": "https://www.youtube.com/watch?v=eAeV4Gsdc9U",
+  "title": "Puigdemont renuncia a su escaño en el Parlament: \"Se ha cerrado el ciclo que me llevó al exilio\"",
+  "privacyStatus": "private",
+  "uploadedAt": "2026-12-18T09:10:26.797Z",
+  "slug": "wlongszr9d0",
+  "file": "reels/published/wlongszr9d0/final.mp4",
+  "description": "Carles Puigdemont anuncia en el Parlament de Catalunya que renuncia a su escaño y da por cerrado el ciclo que le llevó al exilio.\n\nFuente original (Europa Press): https://www.youtube.com/watch?v=WLonGSzr9D0\nEditado por El Panoramax a partir de declaraciones originales, con audio original.",
+  "tags": [
+    "Carles Puigdemont",
+    "Parlament de Catalunya",
+    "Junts",
+    "exilio",
+    "política",
+    "Cataluña",
+    "El Panoramax"
+  ],
+  "categoryId": "25",
+  "clientSecretPath": "secrets/youtube/client_secret.json",
+  "tokenPath": "secrets/youtube/token.json"
+}

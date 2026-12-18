@@ -34,6 +34,13 @@ import {
   writeText,
 } from "./lib/reel-utils.mjs";
 import { uploadVideoToYouTube } from "./lib/youtube-upload.mjs";
+import {
+  buildFacebookReceipt,
+  loadFacebookConfig,
+  normalizeFacebookVideoState,
+  saveFacebookReceipt,
+  uploadVideoToFacebookReel,
+} from "./lib/facebook-upload.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -54,6 +61,7 @@ function usage() {
   node scripts/reel.mjs preview --slug <slug>
   node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO" [--all]
   node scripts/reel.mjs upload --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--tags "a,b"] [--privacy private|unlisted|public] [--category-id 25]
+  node scripts/reel.mjs upload-facebook --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--state DRAFT|PUBLISHED|SCHEDULED] [--page-config secrets/facebook/page.json]
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
@@ -64,7 +72,8 @@ Notas:
 - Duración: objetivo 60s, máximo 120s (margen flexible). Se prioriza 60s.
 - split divide automáticamente por cambio de plano (sin confirmación manual) y genera una salida por segmento/grupo.
 - merge une los vídeos finales generados en uno solo.
-- upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.`);
+- upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.
+- upload-facebook sube un Reel a una Página de Facebook (Graph API). Estado por defecto: DRAFT (borrador). Requiere aprobación explícita.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -192,11 +201,25 @@ function doctor() {
   console.log(`- youtube client_secret: ${exists(ytClientSecret) ? "ok" : "NO (secrets/youtube/client_secret.json)"}`);
   console.log(`- youtube token: ${exists(ytToken) ? "ok (autorizado)" : "pendiente (se generará en el primer upload)"}`);
 
+  const fbConfig = path.join(ROOT, "secrets/facebook/page.json");
+  if (exists(fbConfig)) {
+    try {
+      const cfg = loadFacebookConfig({ configPath: fbConfig });
+      console.log(`- facebook config: ok (page_id=${cfg.pageId}, token=${cfg.tokenPreview})`);
+    } catch (err) {
+      console.log(`- facebook config: inválido (${err.message})`);
+    }
+  } else {
+    const hasEnv = Boolean(process.env.FACEBOOK_PAGE_ID && process.env.FACEBOOK_PAGE_ACCESS_TOKEN);
+    console.log(`- facebook config: ${hasEnv ? "ok (env)" : "NO (secrets/facebook/page.json)"}`);
+  }
+
   console.log("\nNotas:");
   console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
   console.log("- La transcripción usa `npx hyperframes transcribe --model small --language es`; el primer uso puede descargar whisper-cpp/modelo.");
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
   console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
+  console.log("- Upload a Facebook: requiere Página + token de acceso en secrets/facebook/page.json y aprobación explícita \"APROBAR UPLOAD\". Por defecto sube como DRAFT.");
 }
 
 function cmdIngest(args) {
@@ -1414,6 +1437,63 @@ async function cmdUpload(args) {
   return result;
 }
 
+async function cmdUploadFacebook(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const approve = String(args.approve || "");
+  if (approve !== "APROBAR UPLOAD") {
+    throw new Error('Subida bloqueada. Debes pasar --approve "APROBAR UPLOAD" (la subida publica contenido en Facebook).');
+  }
+
+  const filePath = pickUploadFile(p, args.file);
+  const { title, description } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const state = normalizeFacebookVideoState(args.state || "DRAFT");
+  const configPath = path.resolve(String(args["page-config"] || path.join(ROOT, "secrets/facebook/page.json")));
+  const cfg = loadFacebookConfig({ configPath });
+
+  console.log(`Subiendo Reel a Facebook (${state})`);
+  console.log(`- archivo: ${filePath}`);
+  console.log(`- título: ${title}`);
+  console.log(`- page_id: ${cfg.pageId}`);
+  console.log(`- config: ${path.relative(ROOT, configPath)}`);
+  console.log(`- token: ${cfg.tokenPreview}`);
+
+  const result = await uploadVideoToFacebookReel({
+    configPath,
+    filePath,
+    title,
+    description,
+    videoState: state,
+    scheduledPublishTime: args["scheduled-publish-time"] || null,
+    onProgress: ({ loaded, total, phase }) => {
+      if (!total) return;
+      if (phase === "upload") {
+        const pct = ((loaded / total) * 100).toFixed(1);
+        process.stdout.write(`\r  progreso: ${pct}% (${(loaded / (1024 * 1024)).toFixed(1)}/${(total / (1024 * 1024)).toFixed(1)} MB)   `);
+      }
+    },
+  });
+
+  process.stdout.write("\n");
+  const receipt = buildFacebookReceipt({
+    result,
+    slug,
+    filePath,
+    configPath,
+    rootDir: ROOT,
+    description,
+  });
+  const receiptPath = saveFacebookReceipt({ publishedDir: p.published, receipt });
+
+  console.log(`Subida completada.`);
+  console.log(`- video_id: ${result.videoId}`);
+  if (result.postId) console.log(`- post_id: ${result.postId}`);
+  console.log(`- estado: ${result.videoState}`);
+  console.log(`- recibo: ${receiptPath}`);
+  console.log(`- nota: si el estado es DRAFT, revisa/publica el borrador en Meta Business Suite.`);
+  return result;
+}
+
 function cmdExport(args) {
   const slug = resolveSlug(args);
   const approve = String(args.approve || "");
@@ -1448,6 +1528,7 @@ async function main() {
     if (cmd === "preview") return cmdPreview(args);
     if (cmd === "export") return cmdExport(args);
     if (cmd === "upload") return await cmdUpload(args);
+    if (cmd === "upload-facebook" || cmd === "facebook-upload") return await cmdUploadFacebook(args);
     usage();
     process.exitCode = 1;
   } catch (err) {

@@ -1,0 +1,2048 @@
+[
+  {
+    "text": "Después",
+    "start": 0.4,
+    "end": 0.48,
+    "id": "w0"
+  },
+  {
+    "text": "de",
+    "start": 0.55,
+    "end": 0.61,
+    "id": "w1"
+  },
+  {
+    "text": "9",
+    "start": 0.61,
+    "end": 0.81,
+    "id": "w2"
+  },
+  {
+    "text": "años",
+    "start": 0.81,
+    "end": 1.07,
+    "id": "w3"
+  },
+  {
+    "text": "físicamente,",
+    "start": 1.13,
+    "end": 2,
+    "id": "w4"
+  },
+  {
+    "text": "pero",
+    "start": 2,
+    "end": 2.22,
+    "id": "w5"
+  },
+  {
+    "text": "no",
+    "start": 2.22,
+    "end": 2.33,
+    "id": "w6"
+  },
+  {
+    "text": "pas",
+    "start": 2.33,
+    "end": 2.45,
+    "id": "w7"
+  },
+  {
+    "text": "mentalmente,",
+    "start": 2.49,
+    "end": 3.16,
+    "id": "w8"
+  },
+  {
+    "text": "fuera",
+    "start": 3.57,
+    "end": 3.74,
+    "id": "w9"
+  },
+  {
+    "text": "del",
+    "start": 3.74,
+    "end": 4.09,
+    "id": "w10"
+  },
+  {
+    "text": "país,",
+    "start": 4.09,
+    "end": 4.68,
+    "id": "w11"
+  },
+  {
+    "text": "me",
+    "start": 4.68,
+    "end": 5.08,
+    "id": "w12"
+  },
+  {
+    "text": "siento",
+    "start": 5.08,
+    "end": 5.09,
+    "id": "w13"
+  },
+  {
+    "text": "la",
+    "start": 5.09,
+    "end": 5.16,
+    "id": "w14"
+  },
+  {
+    "text": "necesidad",
+    "start": 5.23,
+    "end": 5.68,
+    "id": "w15"
+  },
+  {
+    "text": "de",
+    "start": 5.68,
+    "end": 5.75,
+    "id": "w16"
+  },
+  {
+    "text": "emprender",
+    "start": 5.81,
+    "end": 6.2,
+    "id": "w17"
+  },
+  {
+    "text": "un",
+    "start": 6.2,
+    "end": 6.29,
+    "id": "w18"
+  },
+  {
+    "text": "proceso",
+    "start": 6.29,
+    "end": 6.64,
+    "id": "w19"
+  },
+  {
+    "text": "de",
+    "start": 6.64,
+    "end": 6.75,
+    "id": "w20"
+  },
+  {
+    "text": "reinmersión",
+    "start": 6.75,
+    "end": 7.36,
+    "id": "w21"
+  },
+  {
+    "text": "a",
+    "start": 7.36,
+    "end": 7.47,
+    "id": "w22"
+  },
+  {
+    "text": "la",
+    "start": 7.47,
+    "end": 7.49,
+    "id": "w23"
+  },
+  {
+    "text": "nueva",
+    "start": 7.49,
+    "end": 7.77,
+    "id": "w24"
+  },
+  {
+    "text": "realidad",
+    "start": 7.77,
+    "end": 8.11,
+    "id": "w25"
+  },
+  {
+    "text": "humana",
+    "start": 8.11,
+    "end": 8.39,
+    "id": "w26"
+  },
+  {
+    "text": "de",
+    "start": 8.39,
+    "end": 8.43,
+    "id": "w27"
+  },
+  {
+    "text": "la",
+    "start": 8.49,
+    "end": 8.57,
+    "id": "w28"
+  },
+  {
+    "text": "Cataluña",
+    "start": 8.57,
+    "end": 9,
+    "id": "w29"
+  },
+  {
+    "text": "de",
+    "start": 9,
+    "end": 9.33,
+    "id": "w30"
+  },
+  {
+    "text": "hoy",
+    "start": 9.33,
+    "end": 9.81,
+    "id": "w31"
+  },
+  {
+    "text": "y",
+    "start": 9.81,
+    "end": 10.24,
+    "id": "w32"
+  },
+  {
+    "text": "poder",
+    "start": 10.24,
+    "end": 10.31,
+    "id": "w33"
+  },
+  {
+    "text": "de",
+    "start": 10.31,
+    "end": 10.47,
+    "id": "w34"
+  },
+  {
+    "text": "esta",
+    "start": 10.47,
+    "end": 10.78,
+    "id": "w35"
+  },
+  {
+    "text": "manera",
+    "start": 10.78,
+    "end": 11.28,
+    "id": "w36"
+  },
+  {
+    "text": "contribuir",
+    "start": 11.28,
+    "end": 12.08,
+    "id": "w37"
+  },
+  {
+    "text": "como",
+    "start": 12.08,
+    "end": 12.74,
+    "id": "w38"
+  },
+  {
+    "text": "un",
+    "start": 12.74,
+    "end": 12.85,
+    "id": "w39"
+  },
+  {
+    "text": "mes",
+    "start": 13.15,
+    "end": 13.6,
+    "id": "w40"
+  },
+  {
+    "text": "los",
+    "start": 13.71,
+    "end": 13.8,
+    "id": "w41"
+  },
+  {
+    "text": "esfuerzos",
+    "start": 14.01,
+    "end": 14.4,
+    "id": "w42"
+  },
+  {
+    "text": "que",
+    "start": 14.4,
+    "end": 14.6,
+    "id": "w43"
+  },
+  {
+    "text": "cala",
+    "start": 14.6,
+    "end": 14.86,
+    "id": "w44"
+  },
+  {
+    "text": "adrezar",
+    "start": 14.86,
+    "end": 15.31,
+    "id": "w45"
+  },
+  {
+    "text": "colectivamente",
+    "start": 15.31,
+    "end": 16.28,
+    "id": "w46"
+  },
+  {
+    "text": "para",
+    "start": 16.39,
+    "end": 16.54,
+    "id": "w47"
+  },
+  {
+    "text": "consolidar",
+    "start": 16.69,
+    "end": 17.2,
+    "id": "w48"
+  },
+  {
+    "text": "una",
+    "start": 17.2,
+    "end": 17.35,
+    "id": "w49"
+  },
+  {
+    "text": "alternativa",
+    "start": 17.41,
+    "end": 18.06,
+    "id": "w50"
+  },
+  {
+    "text": "a",
+    "start": 18.06,
+    "end": 18.22,
+    "id": "w51"
+  },
+  {
+    "text": "la",
+    "start": 18.22,
+    "end": 18.34,
+    "id": "w52"
+  },
+  {
+    "text": "actual",
+    "start": 18.34,
+    "end": 18.71,
+    "id": "w53"
+  },
+  {
+    "text": "deriva",
+    "start": 18.72,
+    "end": 19.1,
+    "id": "w54"
+  },
+  {
+    "text": "de",
+    "start": 19.1,
+    "end": 19.21,
+    "id": "w55"
+  },
+  {
+    "text": "caden,",
+    "start": 19.21,
+    "end": 19.56,
+    "id": "w56"
+  },
+  {
+    "text": "una",
+    "start": 19.67,
+    "end": 19.76,
+    "id": "w57"
+  },
+  {
+    "text": "alternativa",
+    "start": 19.97,
+    "end": 20.5,
+    "id": "w58"
+  },
+  {
+    "text": "de",
+    "start": 20.5,
+    "end": 20.63,
+    "id": "w59"
+  },
+  {
+    "text": "redresamiento",
+    "start": 20.63,
+    "end": 21.34,
+    "id": "w60"
+  },
+  {
+    "text": "nacional",
+    "start": 21.5,
+    "end": 22.08,
+    "id": "w61"
+  },
+  {
+    "text": "de",
+    "start": 22.19,
+    "end": 22.27,
+    "id": "w62"
+  },
+  {
+    "text": "autoestima,",
+    "start": 22.49,
+    "end": 23.39,
+    "id": "w63"
+  },
+  {
+    "text": "de",
+    "start": 23.45,
+    "end": 23.62,
+    "id": "w64"
+  },
+  {
+    "text": "ambición",
+    "start": 23.62,
+    "end": 24.4,
+    "id": "w65"
+  },
+  {
+    "text": "y",
+    "start": 24.4,
+    "end": 24.5,
+    "id": "w66"
+  },
+  {
+    "text": "de",
+    "start": 24.5,
+    "end": 24.69,
+    "id": "w67"
+  },
+  {
+    "text": "esperanza.",
+    "start": 24.69,
+    "end": 25.96,
+    "id": "w68"
+  },
+  {
+    "text": "Personalmente,",
+    "start": 26.37,
+    "end": 27.03,
+    "id": "w69"
+  },
+  {
+    "text": "en",
+    "start": 27.09,
+    "end": 27.21,
+    "id": "w70"
+  },
+  {
+    "text": "esta",
+    "start": 27.21,
+    "end": 27.48,
+    "id": "w71"
+  },
+  {
+    "text": "etapa",
+    "start": 27.48,
+    "end": 27.75,
+    "id": "w72"
+  },
+  {
+    "text": "sé",
+    "start": 27.9,
+    "end": 27.96,
+    "id": "w73"
+  },
+  {
+    "text": "que",
+    "start": 27.96,
+    "end": 28.18,
+    "id": "w74"
+  },
+  {
+    "text": "me",
+    "start": 28.18,
+    "end": 28.33,
+    "id": "w75"
+  },
+  {
+    "text": "cal,",
+    "start": 28.33,
+    "end": 28.69,
+    "id": "w76"
+  },
+  {
+    "text": "a",
+    "start": 28.69,
+    "end": 28.75,
+    "id": "w77"
+  },
+  {
+    "text": "corte",
+    "start": 28.75,
+    "end": 29.08,
+    "id": "w78"
+  },
+  {
+    "text": "termini,",
+    "start": 29.27,
+    "end": 29.6,
+    "id": "w79"
+  },
+  {
+    "text": "más",
+    "start": 29.6,
+    "end": 30.01,
+    "id": "w80"
+  },
+  {
+    "text": "carré",
+    "start": 30.01,
+    "end": 30.66,
+    "id": "w81"
+  },
+  {
+    "text": "que",
+    "start": 30.66,
+    "end": 31.06,
+    "id": "w82"
+  },
+  {
+    "text": "escó,",
+    "start": 31.06,
+    "end": 31.68,
+    "id": "w83"
+  },
+  {
+    "text": "más",
+    "start": 31.79,
+    "end": 31.91,
+    "id": "w84"
+  },
+  {
+    "text": "diálico",
+    "start": 32.06,
+    "end": 32.43,
+    "id": "w85"
+  },
+  {
+    "text": "en",
+    "start": 32.43,
+    "end": 32.58,
+    "id": "w86"
+  },
+  {
+    "text": "los",
+    "start": 32.58,
+    "end": 32.75,
+    "id": "w87"
+  },
+  {
+    "text": "ciudadanos",
+    "start": 32.81,
+    "end": 33.52,
+    "id": "w88"
+  },
+  {
+    "text": "que",
+    "start": 33.62,
+    "end": 33.79,
+    "id": "w89"
+  },
+  {
+    "text": "debats",
+    "start": 33.81,
+    "end": 34.26,
+    "id": "w90"
+  },
+  {
+    "text": "parlamentaris.",
+    "start": 34.26,
+    "end": 35.56,
+    "id": "w91"
+  },
+  {
+    "text": "Los",
+    "start": 35.67,
+    "end": 35.72,
+    "id": "w92"
+  },
+  {
+    "text": "cons",
+    "start": 35.72,
+    "end": 35.96,
+    "id": "w93"
+  },
+  {
+    "text": "y",
+    "start": 35.96,
+    "end": 35.98,
+    "id": "w94"
+  },
+  {
+    "text": "debats",
+    "start": 35.98,
+    "end": 36.3,
+    "id": "w95"
+  },
+  {
+    "text": "son",
+    "start": 36.3,
+    "end": 36.46,
+    "id": "w96"
+  },
+  {
+    "text": "imprescindibles",
+    "start": 36.46,
+    "end": 37.27,
+    "id": "w97"
+  },
+  {
+    "text": "en",
+    "start": 37.27,
+    "end": 37.4,
+    "id": "w98"
+  },
+  {
+    "text": "un",
+    "start": 37.5,
+    "end": 37.56,
+    "id": "w99"
+  },
+  {
+    "text": "sistema",
+    "start": 37.56,
+    "end": 38.06,
+    "id": "w100"
+  },
+  {
+    "text": "democrático,",
+    "start": 38.06,
+    "end": 38.88,
+    "id": "w101"
+  },
+  {
+    "text": "pero",
+    "start": 38.99,
+    "end": 39.13,
+    "id": "w102"
+  },
+  {
+    "text": "ahora",
+    "start": 39.29,
+    "end": 39.44,
+    "id": "w103"
+  },
+  {
+    "text": "que",
+    "start": 39.44,
+    "end": 39.62,
+    "id": "w104"
+  },
+  {
+    "text": "se",
+    "start": 39.62,
+    "end": 39.74,
+    "id": "w105"
+  },
+  {
+    "text": "ha",
+    "start": 39.74,
+    "end": 39.86,
+    "id": "w106"
+  },
+  {
+    "text": "tancado",
+    "start": 39.86,
+    "end": 40.28,
+    "id": "w107"
+  },
+  {
+    "text": "el",
+    "start": 40.28,
+    "end": 40.4,
+    "id": "w108"
+  },
+  {
+    "text": "ciclo",
+    "start": 40.4,
+    "end": 40.67,
+    "id": "w109"
+  },
+  {
+    "text": "que",
+    "start": 40.82,
+    "end": 40.91,
+    "id": "w110"
+  },
+  {
+    "text": "me",
+    "start": 40.91,
+    "end": 40.99,
+    "id": "w111"
+  },
+  {
+    "text": "va",
+    "start": 41.01,
+    "end": 41.11,
+    "id": "w112"
+  },
+  {
+    "text": "a",
+    "start": 41.11,
+    "end": 41.16,
+    "id": "w113"
+  },
+  {
+    "text": "portar",
+    "start": 41.16,
+    "end": 41.48,
+    "id": "w114"
+  },
+  {
+    "text": "el",
+    "start": 41.48,
+    "end": 41.89,
+    "id": "w115"
+  },
+  {
+    "text": "exili,",
+    "start": 42.19,
+    "end": 43.36,
+    "id": "w116"
+  },
+  {
+    "text": "entro",
+    "start": 43.47,
+    "end": 43.62,
+    "id": "w117"
+  },
+  {
+    "text": "en",
+    "start": 43.62,
+    "end": 43.77,
+    "id": "w118"
+  },
+  {
+    "text": "una",
+    "start": 43.77,
+    "end": 43.84,
+    "id": "w119"
+  },
+  {
+    "text": "nueva",
+    "start": 43.91,
+    "end": 44.14,
+    "id": "w120"
+  },
+  {
+    "text": "etapa",
+    "start": 44.14,
+    "end": 44.43,
+    "id": "w121"
+  },
+  {
+    "text": "y",
+    "start": 44.49,
+    "end": 44.59,
+    "id": "w122"
+  },
+  {
+    "text": "para",
+    "start": 44.59,
+    "end": 45.14,
+    "id": "w123"
+  },
+  {
+    "text": "eso",
+    "start": 45.3,
+    "end": 45.62,
+    "id": "w124"
+  },
+  {
+    "text": "hoy",
+    "start": 45.62,
+    "end": 46.08,
+    "id": "w125"
+  },
+  {
+    "text": "es",
+    "start": 46.08,
+    "end": 46.21,
+    "id": "w126"
+  },
+  {
+    "text": "el",
+    "start": 46.21,
+    "end": 46.35,
+    "id": "w127"
+  },
+  {
+    "text": "meu",
+    "start": 46.35,
+    "end": 46.46,
+    "id": "w128"
+  },
+  {
+    "text": "derredir",
+    "start": 46.67,
+    "end": 47.12,
+    "id": "w129"
+  },
+  {
+    "text": "como",
+    "start": 47.23,
+    "end": 47.41,
+    "id": "w130"
+  },
+  {
+    "text": "diputat",
+    "start": 47.53,
+    "end": 47.91,
+    "id": "w131"
+  },
+  {
+    "text": "de",
+    "start": 47.91,
+    "end": 48.05,
+    "id": "w132"
+  },
+  {
+    "text": "la",
+    "start": 48.05,
+    "end": 48.19,
+    "id": "w133"
+  },
+  {
+    "text": "actual",
+    "start": 48.19,
+    "end": 48.63,
+    "id": "w134"
+  },
+  {
+    "text": "legislatura,",
+    "start": 48.63,
+    "end": 49.48,
+    "id": "w135"
+  },
+  {
+    "text": "tal",
+    "start": 49.59,
+    "end": 49.7,
+    "id": "w136"
+  },
+  {
+    "text": "como",
+    "start": 49.89,
+    "end": 49.97,
+    "id": "w137"
+  },
+  {
+    "text": "he",
+    "start": 50.03,
+    "end": 50.15,
+    "id": "w138"
+  },
+  {
+    "text": "comunicado",
+    "start": 50.15,
+    "end": 50.92,
+    "id": "w139"
+  },
+  {
+    "text": "a",
+    "start": 50.92,
+    "end": 50.96,
+    "id": "w140"
+  },
+  {
+    "text": "los",
+    "start": 50.96,
+    "end": 51.1,
+    "id": "w141"
+  },
+  {
+    "text": "responsables",
+    "start": 51.1,
+    "end": 51.68,
+    "id": "w142"
+  },
+  {
+    "text": "del",
+    "start": 51.68,
+    "end": 51.88,
+    "id": "w143"
+  },
+  {
+    "text": "meu",
+    "start": 51.88,
+    "end": 52.06,
+    "id": "w144"
+  },
+  {
+    "text": "grupo",
+    "start": 52.06,
+    "end": 52.37,
+    "id": "w145"
+  },
+  {
+    "text": "parlamentario",
+    "start": 52.37,
+    "end": 53.2,
+    "id": "w146"
+  },
+  {
+    "text": "y",
+    "start": 53.2,
+    "end": 53.61,
+    "id": "w147"
+  },
+  {
+    "text": "ahora",
+    "start": 53.61,
+    "end": 53.7,
+    "id": "w148"
+  },
+  {
+    "text": "ratifico",
+    "start": 53.75,
+    "end": 54.46,
+    "id": "w149"
+  },
+  {
+    "text": "davant",
+    "start": 54.46,
+    "end": 54.98,
+    "id": "w150"
+  },
+  {
+    "text": "de",
+    "start": 55.14,
+    "end": 55.18,
+    "id": "w151"
+  },
+  {
+    "text": "todos",
+    "start": 55.18,
+    "end": 55.63,
+    "id": "w152"
+  },
+  {
+    "text": "vosotros.",
+    "start": 55.63,
+    "end": 56.68,
+    "id": "w153"
+  },
+  {
+    "text": "He",
+    "start": 56.68,
+    "end": 57.04,
+    "id": "w154"
+  },
+  {
+    "text": "intentado",
+    "start": 57.04,
+    "end": 57.16,
+    "id": "w155"
+  },
+  {
+    "text": "mantener",
+    "start": 57.23,
+    "end": 57.53,
+    "id": "w156"
+  },
+  {
+    "text": "siempre",
+    "start": 57.53,
+    "end": 57.84,
+    "id": "w157"
+  },
+  {
+    "text": "un",
+    "start": 57.84,
+    "end": 57.93,
+    "id": "w158"
+  },
+  {
+    "text": "captenimiento",
+    "start": 57.93,
+    "end": 58.46,
+    "id": "w159"
+  },
+  {
+    "text": "institucional,",
+    "start": 58.62,
+    "end": 59.12,
+    "id": "w160"
+  },
+  {
+    "text": "hoy",
+    "start": 59.12,
+    "end": 59.53,
+    "id": "w161"
+  },
+  {
+    "text": "también.",
+    "start": 59.53,
+    "end": 60.64,
+    "id": "w162"
+  },
+  {
+    "text": "Todos",
+    "start": 60.64,
+    "end": 61.05,
+    "id": "w163"
+  },
+  {
+    "text": "ustedes",
+    "start": 61.05,
+    "end": 61.37,
+    "id": "w164"
+  },
+  {
+    "text": "tendrán",
+    "start": 61.37,
+    "end": 61.79,
+    "id": "w165"
+  },
+  {
+    "text": "ahora,",
+    "start": 61.79,
+    "end": 62.24,
+    "id": "w166"
+  },
+  {
+    "text": "tendrán",
+    "start": 62.35,
+    "end": 62.53,
+    "id": "w167"
+  },
+  {
+    "text": "ahora",
+    "start": 62.65,
+    "end": 62.72,
+    "id": "w168"
+  },
+  {
+    "text": "la",
+    "start": 62.79,
+    "end": 62.83,
+    "id": "w169"
+  },
+  {
+    "text": "asociación",
+    "start": 62.83,
+    "end": 63.25,
+    "id": "w170"
+  },
+  {
+    "text": "de",
+    "start": 63.25,
+    "end": 63.31,
+    "id": "w171"
+  },
+  {
+    "text": "control",
+    "start": 63.37,
+    "end": 63.72,
+    "id": "w172"
+  },
+  {
+    "text": "del",
+    "start": 63.72,
+    "end": 63.95,
+    "id": "w173"
+  },
+  {
+    "text": "presidente",
+    "start": 64.01,
+    "end": 65.07,
+    "id": "w174"
+  },
+  {
+    "text": "y",
+    "start": 65.07,
+    "end": 65.15,
+    "id": "w175"
+  },
+  {
+    "text": "del",
+    "start": 65.15,
+    "end": 65.34,
+    "id": "w176"
+  },
+  {
+    "text": "gobierno",
+    "start": 65.55,
+    "end": 66.04,
+    "id": "w177"
+  },
+  {
+    "text": "y",
+    "start": 66.04,
+    "end": 66.15,
+    "id": "w178"
+  },
+  {
+    "text": "la",
+    "start": 66.15,
+    "end": 66.26,
+    "id": "w179"
+  },
+  {
+    "text": "han",
+    "start": 66.44,
+    "end": 66.49,
+    "id": "w180"
+  },
+  {
+    "text": "de",
+    "start": 66.49,
+    "end": 66.64,
+    "id": "w181"
+  },
+  {
+    "text": "poder",
+    "start": 66.64,
+    "end": 67.03,
+    "id": "w182"
+  },
+  {
+    "text": "hacer",
+    "start": 67.03,
+    "end": 67.42,
+    "id": "w183"
+  },
+  {
+    "text": "sin",
+    "start": 67.42,
+    "end": 67.65,
+    "id": "w184"
+  },
+  {
+    "text": "interferencias,",
+    "start": 67.65,
+    "end": 68.8,
+    "id": "w185"
+  },
+  {
+    "text": "de",
+    "start": 68.8,
+    "end": 69.2,
+    "id": "w186"
+  },
+  {
+    "text": "manera",
+    "start": 69.2,
+    "end": 69.24,
+    "id": "w187"
+  },
+  {
+    "text": "que",
+    "start": 69.24,
+    "end": 69.41,
+    "id": "w188"
+  },
+  {
+    "text": "me",
+    "start": 69.41,
+    "end": 69.52,
+    "id": "w189"
+  },
+  {
+    "text": "dispenserán",
+    "start": 69.52,
+    "end": 70.11,
+    "id": "w190"
+  },
+  {
+    "text": "que",
+    "start": 70.17,
+    "end": 70.29,
+    "id": "w191"
+  },
+  {
+    "text": "después",
+    "start": 70.29,
+    "end": 70.51,
+    "id": "w192"
+  },
+  {
+    "text": "de",
+    "start": 70.6,
+    "end": 70.66,
+    "id": "w193"
+  },
+  {
+    "text": "las",
+    "start": 70.74,
+    "end": 70.8,
+    "id": "w194"
+  },
+  {
+    "text": "meves",
+    "start": 70.8,
+    "end": 71,
+    "id": "w195"
+  },
+  {
+    "text": "palabras",
+    "start": 71,
+    "end": 71.36,
+    "id": "w196"
+  },
+  {
+    "text": "no",
+    "start": 71.47,
+    "end": 71.63,
+    "id": "w197"
+  },
+  {
+    "text": "los",
+    "start": 71.77,
+    "end": 72.03,
+    "id": "w198"
+  },
+  {
+    "text": "acompañe.",
+    "start": 72.03,
+    "end": 73.51,
+    "id": "w199"
+  },
+  {
+    "text": "Para",
+    "start": 73.63,
+    "end": 73.73,
+    "id": "w200"
+  },
+  {
+    "text": "acabar,",
+    "start": 73.93,
+    "end": 74.15,
+    "id": "w201"
+  },
+  {
+    "text": "voy",
+    "start": 74.15,
+    "end": 74.31,
+    "id": "w202"
+  },
+  {
+    "text": "a",
+    "start": 74.31,
+    "end": 74.36,
+    "id": "w203"
+  },
+  {
+    "text": "agrair",
+    "start": 74.36,
+    "end": 74.66,
+    "id": "w204"
+  },
+  {
+    "text": "a",
+    "start": 74.66,
+    "end": 74.71,
+    "id": "w205"
+  },
+  {
+    "text": "todo",
+    "start": 74.71,
+    "end": 74.92,
+    "id": "w206"
+  },
+  {
+    "text": "el",
+    "start": 74.92,
+    "end": 75.02,
+    "id": "w207"
+  },
+  {
+    "text": "meu",
+    "start": 75.02,
+    "end": 75.18,
+    "id": "w208"
+  },
+  {
+    "text": "grupo",
+    "start": 75.18,
+    "end": 75.31,
+    "id": "w209"
+  },
+  {
+    "text": "parlamentario",
+    "start": 75.46,
+    "end": 76.2,
+    "id": "w210"
+  },
+  {
+    "text": "la",
+    "start": 76.31,
+    "end": 76.36,
+    "id": "w211"
+  },
+  {
+    "text": "paciencia",
+    "start": 76.6,
+    "end": 77.07,
+    "id": "w212"
+  },
+  {
+    "text": "que",
+    "start": 77.07,
+    "end": 77.27,
+    "id": "w213"
+  },
+  {
+    "text": "ha",
+    "start": 77.33,
+    "end": 77.47,
+    "id": "w214"
+  },
+  {
+    "text": "tenido",
+    "start": 77.47,
+    "end": 77.91,
+    "id": "w215"
+  },
+  {
+    "text": "al",
+    "start": 77.94,
+    "end": 78.04,
+    "id": "w216"
+  },
+  {
+    "text": "llar",
+    "start": 78.14,
+    "end": 78.41,
+    "id": "w217"
+  },
+  {
+    "text": "de",
+    "start": 78.41,
+    "end": 78.57,
+    "id": "w218"
+  },
+  {
+    "text": "todos",
+    "start": 78.57,
+    "end": 78.96,
+    "id": "w219"
+  },
+  {
+    "text": "estos",
+    "start": 78.96,
+    "end": 79.21,
+    "id": "w220"
+  },
+  {
+    "text": "años",
+    "start": 79.51,
+    "end": 79.72,
+    "id": "w221"
+  },
+  {
+    "text": "por",
+    "start": 79.72,
+    "end": 80.13,
+    "id": "w222"
+  },
+  {
+    "text": "las",
+    "start": 80.13,
+    "end": 80.48,
+    "id": "w223"
+  },
+  {
+    "text": "molestias",
+    "start": 80.48,
+    "end": 81.5,
+    "id": "w224"
+  },
+  {
+    "text": "de",
+    "start": 81.66,
+    "end": 81.72,
+    "id": "w225"
+  },
+  {
+    "text": "haber",
+    "start": 81.72,
+    "end": 81.93,
+    "id": "w226"
+  },
+  {
+    "text": "hagut",
+    "start": 81.93,
+    "end": 82.15,
+    "id": "w227"
+  },
+  {
+    "text": "de",
+    "start": 82.16,
+    "end": 82.28,
+    "id": "w228"
+  },
+  {
+    "text": "viajar",
+    "start": 82.28,
+    "end": 82.63,
+    "id": "w229"
+  },
+  {
+    "text": "soví",
+    "start": 82.63,
+    "end": 82.84,
+    "id": "w230"
+  },
+  {
+    "text": "en",
+    "start": 82.84,
+    "end": 83.03,
+    "id": "w231"
+  },
+  {
+    "text": "la",
+    "start": 83.03,
+    "end": 83.04,
+    "id": "w232"
+  },
+  {
+    "text": "Vélgica",
+    "start": 83.04,
+    "end": 83.4,
+    "id": "w233"
+  },
+  {
+    "text": "para",
+    "start": 83.8,
+    "end": 83.85,
+    "id": "w234"
+  },
+  {
+    "text": "reuniones,",
+    "start": 83.85,
+    "end": 85.11,
+    "id": "w235"
+  },
+  {
+    "text": "de",
+    "start": 85.11,
+    "end": 85.21,
+    "id": "w236"
+  },
+  {
+    "text": "reuniones",
+    "start": 85.34,
+    "end": 85.69,
+    "id": "w237"
+  },
+  {
+    "text": "de",
+    "start": 85.69,
+    "end": 85.79,
+    "id": "w238"
+  },
+  {
+    "text": "grupos",
+    "start": 85.79,
+    "end": 86.12,
+    "id": "w239"
+  },
+  {
+    "text": "que",
+    "start": 86.12,
+    "end": 86.21,
+    "id": "w240"
+  },
+  {
+    "text": "se",
+    "start": 86.21,
+    "end": 86.27,
+    "id": "w241"
+  },
+  {
+    "text": "habrían",
+    "start": 86.27,
+    "end": 86.47,
+    "id": "w242"
+  },
+  {
+    "text": "hagut",
+    "start": 86.47,
+    "end": 86.68,
+    "id": "w243"
+  },
+  {
+    "text": "de",
+    "start": 86.71,
+    "end": 86.8,
+    "id": "w244"
+  },
+  {
+    "text": "hacer",
+    "start": 86.8,
+    "end": 86.96,
+    "id": "w245"
+  },
+  {
+    "text": "aquí",
+    "start": 86.96,
+    "end": 87.16,
+    "id": "w246"
+  },
+  {
+    "text": "en",
+    "start": 87.27,
+    "end": 87.33,
+    "id": "w247"
+  },
+  {
+    "text": "este",
+    "start": 87.57,
+    "end": 87.66,
+    "id": "w248"
+  },
+  {
+    "text": "edificio,",
+    "start": 87.71,
+    "end": 88.36,
+    "id": "w249"
+  },
+  {
+    "text": "y",
+    "start": 88.36,
+    "end": 88.47,
+    "id": "w250"
+  },
+  {
+    "text": "voy",
+    "start": 88.47,
+    "end": 88.6,
+    "id": "w251"
+  },
+  {
+    "text": "a",
+    "start": 88.6,
+    "end": 88.76,
+    "id": "w252"
+  },
+  {
+    "text": "agrair",
+    "start": 88.76,
+    "end": 89.02,
+    "id": "w253"
+  },
+  {
+    "text": "de",
+    "start": 89.06,
+    "end": 89.14,
+    "id": "w254"
+  },
+  {
+    "text": "una",
+    "start": 89.14,
+    "end": 89.32,
+    "id": "w255"
+  },
+  {
+    "text": "manera",
+    "start": 89.32,
+    "end": 89.67,
+    "id": "w256"
+  },
+  {
+    "text": "especial",
+    "start": 89.67,
+    "end": 90.14,
+    "id": "w257"
+  },
+  {
+    "text": "a",
+    "start": 90.14,
+    "end": 90.31,
+    "id": "w258"
+  },
+  {
+    "text": "los",
+    "start": 90.31,
+    "end": 90.36,
+    "id": "w259"
+  },
+  {
+    "text": "presidentes",
+    "start": 90.61,
+    "end": 90.78,
+    "id": "w260"
+  },
+  {
+    "text": "del",
+    "start": 90.78,
+    "end": 90.9,
+    "id": "w261"
+  },
+  {
+    "text": "grupo,",
+    "start": 90.9,
+    "end": 91.2,
+    "id": "w262"
+  },
+  {
+    "text": "Primero",
+    "start": 91.2,
+    "end": 91.98,
+    "id": "w263"
+  },
+  {
+    "text": "Albert",
+    "start": 92.14,
+    "end": 92.72,
+    "id": "w264"
+  },
+  {
+    "text": "Batet",
+    "start": 92.72,
+    "end": 93.29,
+    "id": "w265"
+  },
+  {
+    "text": "y",
+    "start": 93.29,
+    "end": 93.51,
+    "id": "w266"
+  },
+  {
+    "text": "ahora",
+    "start": 93.51,
+    "end": 93.73,
+    "id": "w267"
+  },
+  {
+    "text": "la",
+    "start": 93.73,
+    "end": 93.8,
+    "id": "w268"
+  },
+  {
+    "text": "Mónica",
+    "start": 93.87,
+    "end": 94.24,
+    "id": "w269"
+  },
+  {
+    "text": "Sales,",
+    "start": 94.24,
+    "end": 94.64,
+    "id": "w270"
+  },
+  {
+    "text": "que",
+    "start": 94.75,
+    "end": 94.83,
+    "id": "w271"
+  },
+  {
+    "text": "han",
+    "start": 94.83,
+    "end": 95.05,
+    "id": "w272"
+  },
+  {
+    "text": "batllado",
+    "start": 95.05,
+    "end": 95.56,
+    "id": "w273"
+  },
+  {
+    "text": "por",
+    "start": 95.56,
+    "end": 95.7,
+    "id": "w274"
+  },
+  {
+    "text": "aquella",
+    "start": 95.7,
+    "end": 96.02,
+    "id": "w275"
+  },
+  {
+    "text": "anomalía",
+    "start": 96.02,
+    "end": 96.35,
+    "id": "w276"
+  },
+  {
+    "text": "democrática",
+    "start": 96.41,
+    "end": 96.92,
+    "id": "w277"
+  },
+  {
+    "text": "que",
+    "start": 96.92,
+    "end": 97.16,
+    "id": "w278"
+  },
+  {
+    "text": "hemos",
+    "start": 97.16,
+    "end": 97.56,
+    "id": "w279"
+  },
+  {
+    "text": "patido",
+    "start": 97.56,
+    "end": 98.08,
+    "id": "w280"
+  },
+  {
+    "text": "no",
+    "start": 98.19,
+    "end": 98.26,
+    "id": "w281"
+  },
+  {
+    "text": "afecte",
+    "start": 98.49,
+    "end": 98.81,
+    "id": "w282"
+  },
+  {
+    "text": "el",
+    "start": 98.81,
+    "end": 98.99,
+    "id": "w283"
+  },
+  {
+    "text": "buen",
+    "start": 98.99,
+    "end": 99.36,
+    "id": "w284"
+  },
+  {
+    "text": "trabajo",
+    "start": 99.36,
+    "end": 99.86,
+    "id": "w285"
+  },
+  {
+    "text": "de",
+    "start": 100.02,
+    "end": 100.18,
+    "id": "w286"
+  },
+  {
+    "text": "la",
+    "start": 100.18,
+    "end": 100.36,
+    "id": "w287"
+  },
+  {
+    "text": "equipo.",
+    "start": 100.36,
+    "end": 100.96,
+    "id": "w288"
+  },
+  {
+    "text": "Ytambién",
+    "start": 101.03,
+    "end": 101.57,
+    "id": "w289"
+  },
+  {
+    "text": "a",
+    "start": 101.57,
+    "end": 101.63,
+    "id": "w290"
+  },
+  {
+    "text": "los",
+    "start": 101.65,
+    "end": 101.87,
+    "id": "w291"
+  },
+  {
+    "text": "presidentes",
+    "start": 101.87,
+    "end": 102.67,
+    "id": "w292"
+  },
+  {
+    "text": "del",
+    "start": 102.73,
+    "end": 102.94,
+    "id": "w293"
+  },
+  {
+    "text": "Parlamento",
+    "start": 102.94,
+    "end": 103.76,
+    "id": "w294"
+  },
+  {
+    "text": "que",
+    "start": 103.87,
+    "end": 103.99,
+    "id": "w295"
+  },
+  {
+    "text": "siempre",
+    "start": 104.17,
+    "end": 104.53,
+    "id": "w296"
+  },
+  {
+    "text": "han",
+    "start": 104.53,
+    "end": 104.76,
+    "id": "w297"
+  },
+  {
+    "text": "sentido",
+    "start": 104.76,
+    "end": 105.3,
+    "id": "w298"
+  },
+  {
+    "text": "el",
+    "start": 105.3,
+    "end": 105.45,
+    "id": "w299"
+  },
+  {
+    "text": "deuda",
+    "start": 105.45,
+    "end": 105.83,
+    "id": "w300"
+  },
+  {
+    "text": "democrática,",
+    "start": 105.83,
+    "end": 106.72,
+    "id": "w301"
+  },
+  {
+    "text": "el",
+    "start": 106.72,
+    "end": 106.83,
+    "id": "w302"
+  },
+  {
+    "text": "deuda",
+    "start": 106.83,
+    "end": 107.04,
+    "id": "w303"
+  },
+  {
+    "text": "democrática",
+    "start": 107.13,
+    "end": 107.57,
+    "id": "w304"
+  },
+  {
+    "text": "de",
+    "start": 107.57,
+    "end": 107.66,
+    "id": "w305"
+  },
+  {
+    "text": "venir",
+    "start": 107.66,
+    "end": 107.9,
+    "id": "w306"
+  },
+  {
+    "text": "a",
+    "start": 107.9,
+    "end": 107.94,
+    "id": "w307"
+  },
+  {
+    "text": "visitar",
+    "start": 107.94,
+    "end": 108.32,
+    "id": "w308"
+  },
+  {
+    "text": "a",
+    "start": 108.32,
+    "end": 108.43,
+    "id": "w309"
+  },
+  {
+    "text": "sus",
+    "start": 108.43,
+    "end": 108.58,
+    "id": "w310"
+  },
+  {
+    "text": "diputados",
+    "start": 108.72,
+    "end": 109.18,
+    "id": "w311"
+  },
+  {
+    "text": "al",
+    "start": 109.18,
+    "end": 109.31,
+    "id": "w312"
+  },
+  {
+    "text": "exili,",
+    "start": 109.31,
+    "end": 109.76,
+    "id": "w313"
+  },
+  {
+    "text": "el",
+    "start": 109.76,
+    "end": 109.86,
+    "id": "w314"
+  },
+  {
+    "text": "presidente",
+    "start": 109.86,
+    "end": 110.36,
+    "id": "w315"
+  },
+  {
+    "text": "Torrent,",
+    "start": 110.36,
+    "end": 110.72,
+    "id": "w316"
+  },
+  {
+    "text": "el",
+    "start": 110.72,
+    "end": 111.13,
+    "id": "w317"
+  },
+  {
+    "text": "presidente",
+    "start": 111.13,
+    "end": 111.35,
+    "id": "w318"
+  },
+  {
+    "text": "Borrasco",
+    "start": 111.35,
+    "end": 111.79,
+    "id": "w319"
+  },
+  {
+    "text": "y",
+    "start": 111.85,
+    "end": 111.99,
+    "id": "w320"
+  },
+  {
+    "text": "a",
+    "start": 111.99,
+    "end": 112.18,
+    "id": "w321"
+  },
+  {
+    "text": "la",
+    "start": 112.18,
+    "end": 112.5,
+    "id": "w322"
+  },
+  {
+    "text": "presidenta",
+    "start": 112.66,
+    "end": 114.47,
+    "id": "w323"
+  },
+  {
+    "text": "Ry",
+    "start": 114.47,
+    "end": 114.75,
+    "id": "w324"
+  },
+  {
+    "text": "el",
+    "start": 114.79,
+    "end": 114.89,
+    "id": "w325"
+  },
+  {
+    "text": "presidente",
+    "start": 115.09,
+    "end": 115.6,
+    "id": "w326"
+  },
+  {
+    "text": "Rull.",
+    "start": 115.6,
+    "end": 116.12,
+    "id": "w327"
+  },
+  {
+    "text": "Señores",
+    "start": 116.52,
+    "end": 117.05,
+    "id": "w328"
+  },
+  {
+    "text": "y",
+    "start": 117.05,
+    "end": 117.18,
+    "id": "w329"
+  },
+  {
+    "text": "señores,",
+    "start": 117.18,
+    "end": 118.4,
+    "id": "w330"
+  },
+  {
+    "text": "visca",
+    "start": 118.4,
+    "end": 118.73,
+    "id": "w331"
+  },
+  {
+    "text": "la",
+    "start": 118.73,
+    "end": 118.86,
+    "id": "w332"
+  },
+  {
+    "text": "terra",
+    "start": 118.86,
+    "end": 119.13,
+    "id": "w333"
+  },
+  {
+    "text": "y",
+    "start": 119.13,
+    "end": 119.24,
+    "id": "w334"
+  },
+  {
+    "text": "visca",
+    "start": 119.43,
+    "end": 119.56,
+    "id": "w335"
+  },
+  {
+    "text": "que",
+    "start": 119.56,
+    "end": 119.68,
+    "id": "w336"
+  },
+  {
+    "text": "te",
+    "start": 119.76,
+    "end": 119.86,
+    "id": "w337"
+  },
+  {
+    "text": "voy",
+    "start": 119.86,
+    "end": 120.03,
+    "id": "w338"
+  },
+  {
+    "text": "a",
+    "start": 120.03,
+    "end": 120.1,
+    "id": "w339"
+  },
+  {
+    "text": "lliure.",
+    "start": 120.1,
+    "end": 120.52,
+    "id": "w340"
+  }
+]

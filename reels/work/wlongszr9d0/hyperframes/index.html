@@ -1,0 +1,163 @@
+<!doctype html>
+<html
+  lang="es"
+  data-composition-variables='[
+    {"id":"brand","type":"string","label":"Marca","default":"EL PANORAMAX"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>El Panoramax — wlongszr9d0</title>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+      #root { position: absolute; inset: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; font-family: Inter, Arial, sans-serif; }
+      .brand {
+        position: absolute; left: 96px; top: 240px; z-index: 100;
+        background: #d71920; color: #fff; padding: 10px 16px;
+        font-size: 28px; font-weight: 800; letter-spacing: 0.04em;
+      }
+      .source {
+        position: absolute; left: 48px; top: 118px; z-index: 100;
+        background: rgba(0,0,0,0.55); color: #fff; padding: 8px 12px;
+        font-size: 28px; font-weight: 600;
+      }
+      .caption-cue { display:flex; align-items:flex-end; }
+      .caption-inner {
+        background: rgba(0,0,0,0.82);
+        padding: 18px 22px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+        max-width: 100%;
+      }
+      .caption-text {
+        color: #fff;
+        font-size: 40px;
+        line-height: 1.2;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        -webkit-font-smoothing: antialiased;
+        text-wrap: pretty;
+      }
+      .safe-note { position:absolute; inset:0; pointer-events:none; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="52.71" data-width="1080" data-height="1920" data-fps="30">
+      <video
+        id="video-1"
+        class="clip"
+        data-start="0"
+        data-duration="24.55"
+        data-media-start="0.2"
+        data-track-index="0"
+        data-has-audio="true"
+        playsinline
+        preload="auto"
+        src="assets/source.mp4"
+        style="position:absolute;left:0;top:0;width:1080px;height:1920px;object-fit:cover;z-index:1;"
+      ></video>
+      <video
+        id="video-2"
+        class="clip"
+        data-start="24.55"
+        data-duration="8.52"
+        data-media-start="26.01"
+        data-track-index="0"
+        data-has-audio="true"
+        playsinline
+        preload="auto"
+        src="assets/source.mp4"
+        style="position:absolute;left:0;top:0;width:1080px;height:1920px;object-fit:cover;z-index:2;"
+      ></video>
+      <video
+        id="video-3"
+        class="clip"
+        data-start="33.07"
+        data-duration="6.22"
+        data-media-start="35.62"
+        data-track-index="0"
+        data-has-audio="true"
+        playsinline
+        preload="auto"
+        src="assets/source.mp4"
+        style="position:absolute;left:0;top:0;width:1080px;height:1920px;object-fit:cover;z-index:3;"
+      ></video>
+      <video
+        id="video-4"
+        class="clip"
+        data-start="39.29"
+        data-duration="13.42"
+        data-media-start="43.38"
+        data-track-index="0"
+        data-has-audio="true"
+        playsinline
+        preload="auto"
+        src="assets/source.mp4"
+        style="position:absolute;left:0;top:0;width:1080px;height:1920px;object-fit:cover;z-index:4;"
+      ></video>
+      <div
+        id="scene-1"
+        class="clip"
+        data-composition-id="scene-1"
+        data-composition-src="compositions/scene-1.html"
+        data-start="0"
+        data-duration="24.55"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="position:absolute;inset:0;z-index:10;"
+        data-variable-values='{"clipTitle":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","headline":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","speaker":"Carles Puigdemont","location":"Parlament de Catalunya","sourceStart":0.2,"titlePosition":"bottom","headlineSeconds":9999,"subtitleMode":"none"}'
+      ></div>
+      <div
+        id="scene-2"
+        class="clip"
+        data-composition-id="scene-2"
+        data-composition-src="compositions/scene-2.html"
+        data-start="24.55"
+        data-duration="8.52"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="position:absolute;inset:0;z-index:10;"
+        data-variable-values='{"clipTitle":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","headline":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","speaker":"Carles Puigdemont","location":"Parlament de Catalunya","sourceStart":26.01,"titlePosition":"bottom","headlineSeconds":9999,"subtitleMode":"none"}'
+      ></div>
+      <div
+        id="scene-3"
+        class="clip"
+        data-composition-id="scene-3"
+        data-composition-src="compositions/scene-3.html"
+        data-start="33.07"
+        data-duration="6.22"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="position:absolute;inset:0;z-index:10;"
+        data-variable-values='{"clipTitle":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","headline":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","speaker":"Carles Puigdemont","location":"Parlament de Catalunya","sourceStart":35.62,"titlePosition":"bottom","headlineSeconds":9999,"subtitleMode":"none"}'
+      ></div>
+      <div
+        id="scene-4"
+        class="clip"
+        data-composition-id="scene-4"
+        data-composition-src="compositions/scene-4.html"
+        data-start="39.29"
+        data-duration="13.42"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="position:absolute;inset:0;z-index:10;"
+        data-variable-values='{"clipTitle":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","headline":"Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"","speaker":"Carles Puigdemont","location":"Parlament de Catalunya","sourceStart":43.38,"titlePosition":"bottom","headlineSeconds":9999,"subtitleMode":"none"}'
+      ></div>
+
+      <div id="brand-label" class="brand clip" data-start="0" data-duration="52.71" data-track-index="2" data-track-kind="graphics" data-var-text="brand">EL PANORAMAX</div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>
