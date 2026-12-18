@@ -43,6 +43,7 @@ node scripts/reel.mjs preview --slug noticia-001
 node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR VIDEO" [--all]
 node scripts/reel.mjs upload --slug noticia-001 --approve "APROBAR UPLOAD" [--privacy private|unlisted|public]
 node scripts/reel.mjs upload-facebook --slug noticia-001 --approve "APROBAR UPLOAD" [--state DRAFT|PUBLISHED|SCHEDULED]
+node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPLOAD" [--caption "..."]
 ```
 
 ## Estructura de trabajo
@@ -68,7 +69,7 @@ node scripts/reel.mjs upload-facebook --slug noticia-001 --approve "APROBAR UPLO
 - **Preferencia operativa:** cuando se detecten cambios de plano, generar vídeos separados por segmento/plano (usar `split` y exportar cada parte). No fusionar con `merge` salvo petición explícita del usuario.
 - **Curación de prescindibles:** después de `split`/selección, no añadir ni exportar partes prescindibles. Quedarse solo con las más importantes. Descartar (no seleccionar/no exportar) segmentos muy cortos o sin sustancia, especulativos, confusos/garbled, procedimentales/de bajo impacto, o redundantes cuando repiten el mismo mensaje (conservar la versión más clara y contundente). Dejar constancia breve del descarte.
 - Antes de exportar: duración dentro del máximo permitido (objetivo 60 s, máx 120 s con margen flexible), 1080x1920, 30 fps, audio original, `hyperframes check` en verde.
-- La subida (YouTube/Facebook) exige aprobación explícita `APROBAR UPLOAD`. Por defecto queda no pública/borrador (`private` en YouTube, `DRAFT` en Facebook). No subir sin revisión humana.
+- La subida/publicación (YouTube/Facebook/Instagram) exige aprobación explícita `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: publica solo con aprobación explícita.
 
 ## Skills del proyecto
 

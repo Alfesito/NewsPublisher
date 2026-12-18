@@ -11,6 +11,7 @@ Flujo semiautomático para crear Reels verticales (1080x1920, 30 fps, <= 55 s) a
 - Whisper para transcripción (HyperFrames puede instalar `whisper-cpp` en el primer uso)
 - Para subir a YouTube: dependencias Node instaladas (`npm install`) y credencial OAuth de Google Cloud
 - Para subir a Facebook: una Página de Facebook y un token de acceso (Page access token) con permisos de publicación de Reels
+- Para subir a Instagram: una cuenta profesional de Instagram vinculada a la Página, `ig_user_id` y token con permisos `instagram_basic` + `instagram_content_publish`
 
 Comprobación rápida:
 
@@ -99,6 +100,22 @@ node scripts/reel.mjs upload-facebook --slug noticia-001 --state DRAFT --title "
 # --page-config: ruta al JSON de configuración (default: secrets/facebook/page.json)
 ```
 
+11. (Opcional) Publicar en Instagram como Reel (requiere aprobación explícita):
+
+```bash
+node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPLOAD"
+```
+
+Opciones útiles:
+
+```bash
+node scripts/reel.mjs upload-instagram --slug noticia-001 --caption "Texto del Reel #politica" --approve "APROBAR UPLOAD"
+# --caption: texto del post (por defecto usa la descripción generada desde la EDL)
+# --file: ruta a un mp4 concreto (por defecto usa reels/published/<slug>/final.mp4)
+# --account-config: JSON de configuración (default: secrets/instagram/account.json; fallback: secrets/facebook/page.json)
+# --share-to-feed: comparte también en el feed (opcional)
+```
+
 ## Subida a YouTube (OAuth)
 
 La subida usa la **YouTube Data API v3** con OAuth 2.0 (la API key no sirve para subir vídeos).
@@ -141,6 +158,35 @@ Notas:
 - La API key de `.env` (`api_facebook`) no es un Page access token; la subida necesita un token de Página con permisos.
 - `secrets/` y `.env` están ignorados por git; no los subas.
 
+## Subida a Instagram (Reel publicado)
+
+La subida usa la **Instagram Content Publishing API** (Graph API, ruta Page-linked) con subida resumable local. Solo funciona con cuentas **profesionales** de Instagram (Business/Creator) vinculadas a una Página.
+
+1. Vincula la cuenta profesional de Instagram a la Página de Facebook.
+2. Asegura permisos en la app/token: `instagram_basic`, `instagram_content_publish`, `pages_read_engagement`.
+3. Añade `ig_user_id` en `secrets/facebook/page.json` (o crea `secrets/instagram/account.json`):
+
+```json
+{
+  "page_id": "TU_PAGE_ID",
+  "ig_user_id": "TU_IG_USER_ID",
+  "page_access_token": "TU_PAGE_ACCESS_TOKEN"
+}
+```
+
+También se admiten `instagram_user_id` y variables de entorno `INSTAGRAM_USER_ID` / `FACEBOOK_PAGE_ACCESS_TOKEN`.
+
+4. Ejecuta la publicación (requiere aprobación explícita):
+
+```bash
+node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPLOAD"
+```
+
+Notas:
+- La API de Instagram **no soporta borrador** de Reels como Facebook; este comando publica el Reel cuando el contenedor termina de procesarse.
+- El mismo Page access token puede servir si la cuenta IG está vinculada y el token tiene permisos de Instagram.
+- `secrets/` y `.env` están ignorados por git; no los subas.
+
 ## Salidas
 
 - `reels/incoming/<slug>/`: fuente original, metadatos y brief.
@@ -148,6 +194,7 @@ Notas:
 - `reels/published/<slug>/final.mp4`: vídeo final aprobado.
 - `reels/published/<slug>/upload.json`: recibo de la subida a YouTube (si se subió).
 - `reels/published/<slug>/upload-facebook.json`: recibo de la subida a Facebook (si se subió).
+- `reels/published/<slug>/upload-instagram.json`: recibo de la publicación en Instagram (si se subió).
 
 ## Reglas importantes
 
@@ -157,7 +204,7 @@ Notas:
 - Los comandos no sobrescriben cambios manuales salvo `--force`.
 - La EDL (`edit-decision-list.json`) es la fuente de verdad editorial.
 - La exportación final exige aprobación explícita: `APROBAR VIDEO`.
-- La subida a YouTube/Facebook exige aprobación explícita: `APROBAR UPLOAD` y por defecto queda no pública/borrador (`private` en YouTube, `DRAFT` en Facebook).
+- La subida/publicación (YouTube/Facebook/Instagram) exige aprobación explícita: `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: el comando publica.
 
 ## Pruebas
 

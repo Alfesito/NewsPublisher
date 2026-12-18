@@ -41,6 +41,12 @@ import {
   saveFacebookReceipt,
   uploadVideoToFacebookReel,
 } from "./lib/facebook-upload.mjs";
+import {
+  buildInstagramReceipt,
+  loadInstagramConfig,
+  saveInstagramReceipt,
+  uploadVideoToInstagramReel,
+} from "./lib/instagram-upload.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -62,6 +68,7 @@ function usage() {
   node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO" [--all]
   node scripts/reel.mjs upload --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--tags "a,b"] [--privacy private|unlisted|public] [--category-id 25]
   node scripts/reel.mjs upload-facebook --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--state DRAFT|PUBLISHED|SCHEDULED] [--page-config secrets/facebook/page.json]
+  node scripts/reel.mjs upload-instagram --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--share-to-feed] [--account-config secrets/instagram/account.json]
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
@@ -73,7 +80,8 @@ Notas:
 - split divide automáticamente por cambio de plano (sin confirmación manual) y genera una salida por segmento/grupo.
 - merge une los vídeos finales generados en uno solo.
 - upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.
-- upload-facebook sube un Reel a una Página de Facebook (Graph API). Estado por defecto: DRAFT (borrador). Requiere aprobación explícita.`);
+- upload-facebook sube un Reel a una Página de Facebook (Graph API). Estado por defecto: DRAFT (borrador). Requiere aprobación explícita.
+- upload-instagram publica un Reel en una cuenta profesional de Instagram (Graph API). No hay borrador por API; requiere aprobación explícita.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -214,12 +222,22 @@ function doctor() {
     console.log(`- facebook config: ${hasEnv ? "ok (env)" : "NO (secrets/facebook/page.json)"}`);
   }
 
+  const igConfig = path.join(ROOT, "secrets/instagram/account.json");
+  try {
+    const cfg = loadInstagramConfig({ configPath: igConfig, fallbackConfigPath: fbConfig });
+    const where = cfg.configPath ? path.relative(ROOT, cfg.configPath) : "env";
+    console.log(`- instagram config: ok (ig_user_id=${cfg.igUserId}, token=${cfg.tokenPreview}, source=${where})`);
+  } catch (err) {
+    console.log(`- instagram config: NO (${err.message})`);
+  }
+
   console.log("\nNotas:");
   console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
   console.log("- La transcripción usa `npx hyperframes transcribe --model small --language es`; el primer uso puede descargar whisper-cpp/modelo.");
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
   console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
   console.log("- Upload a Facebook: requiere Página + token de acceso en secrets/facebook/page.json y aprobación explícita \"APROBAR UPLOAD\". Por defecto sube como DRAFT.");
+  console.log("- Upload a Instagram: requiere cuenta profesional vinculada + ig_user_id y token con permisos de Instagram. La API no soporta borrador; publica con aprobación explícita.");
 }
 
 function cmdIngest(args) {
@@ -1494,6 +1512,68 @@ async function cmdUploadFacebook(args) {
   return result;
 }
 
+async function cmdUploadInstagram(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const approve = String(args.approve || "");
+  if (approve !== "APROBAR UPLOAD") {
+    throw new Error('Subida bloqueada. Debes pasar --approve "APROBAR UPLOAD" (la subida publica contenido en Instagram).');
+  }
+
+  const filePath = pickUploadFile(p, args.file);
+  const { title, description } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const caption = args.caption ? String(args.caption).trim() : (description || title);
+  const shareToFeed = args["share-to-feed"] === undefined ? undefined : Boolean(args["share-to-feed"]);
+
+  const configPath = path.resolve(String(args["account-config"] || path.join(ROOT, "secrets/instagram/account.json")));
+  const fallbackConfigPath = path.join(ROOT, "secrets/facebook/page.json");
+  const cfg = loadInstagramConfig({ configPath, fallbackConfigPath });
+
+  console.log(`Subiendo Reel a Instagram (publicación)`);
+  console.log(`- archivo: ${filePath}`);
+  console.log(`- caption: ${caption.slice(0, 120)}${caption.length > 120 ? "..." : ""}`);
+  console.log(`- ig_user_id: ${cfg.igUserId}`);
+  console.log(`- config: ${path.relative(ROOT, cfg.configPath || configPath)}`);
+  console.log(`- token: ${cfg.tokenPreview}`);
+  console.log("- nota: la API de Instagram no soporta borrador; este comando publica el Reel cuando Meta termina el procesado.");
+
+  const result = await uploadVideoToInstagramReel({
+    configPath,
+    fallbackConfigPath,
+    filePath,
+    caption,
+    shareToFeed,
+    onProgress: ({ loaded, total, phase }) => {
+      if (!total) return;
+      if (phase === "upload") {
+        const pct = ((loaded / total) * 100).toFixed(1);
+        process.stdout.write(`\r  progreso: ${pct}% (${(loaded / (1024 * 1024)).toFixed(1)}/${(total / (1024 * 1024)).toFixed(1)} MB)   `);
+      } else if (phase === "processing") {
+        process.stdout.write(`\r  procesando en Meta... (${loaded}/${total})   `);
+      } else if (phase === "publish") {
+        process.stdout.write(`\r  publicando...                    `);
+      }
+    },
+  });
+
+  process.stdout.write("\n");
+  const receipt = buildInstagramReceipt({
+    result,
+    slug,
+    filePath,
+    configPath: cfg.configPath || configPath,
+    rootDir: ROOT,
+  });
+  const receiptPath = saveInstagramReceipt({ publishedDir: p.published, receipt });
+
+  console.log(`Subida/publicación completada.`);
+  console.log(`- container_id: ${result.containerId}`);
+  console.log(`- media_id: ${result.mediaId}`);
+  console.log(`- estado: ${result.statusCode}`);
+  console.log(`- recibo: ${receiptPath}`);
+  return result;
+}
+
 function cmdExport(args) {
   const slug = resolveSlug(args);
   const approve = String(args.approve || "");
@@ -1529,6 +1609,7 @@ async function main() {
     if (cmd === "export") return cmdExport(args);
     if (cmd === "upload") return await cmdUpload(args);
     if (cmd === "upload-facebook" || cmd === "facebook-upload") return await cmdUploadFacebook(args);
+    if (cmd === "upload-instagram" || cmd === "instagram-upload") return await cmdUploadInstagram(args);
     usage();
     process.exitCode = 1;
   } catch (err) {

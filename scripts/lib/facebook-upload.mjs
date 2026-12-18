@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { ensureDir, exists, nowIso, readJson, writeJson } from "./reel-utils.mjs";
 
 const DEFAULT_GRAPH_VERSION = "v20.0";
@@ -86,6 +88,36 @@ async function readJsonResponse(res) {
     data = null;
   }
   return { text, data };
+}
+
+function uploadWithCurl({ uploadUrl, accessToken, filePath, total }) {
+  const tmp = path.join(os.tmpdir(), `ep-upload-${process.pid}-${Date.now()}.cfg`);
+  fs.writeFileSync(
+    tmp,
+    `header = "Authorization: OAuth ${accessToken}"\nheader = "offset: 0"\nheader = "file_size: ${total}"\nheader = "Content-Type: application/octet-stream"\n`,
+    { mode: 0o600 },
+  );
+  try {
+    const res = spawnSync(
+      "curl",
+      ["-s", "-o", "-", "-w", "\n__HTTP_STATUS__%{http_code}", "-X", "POST", uploadUrl, "-K", tmp, "--data-binary", `@${filePath}`],
+      { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
+    );
+    if (res.error) throw res.error;
+    if (res.status !== 0) {
+      const msg = (res.stderr || res.stdout || "").trim();
+      throw new Error(`curl falló al subir a Meta: ${msg || `exit ${res.status}`}`);
+    }
+    const out = String(res.stdout || "");
+    const m = out.match(/\n__HTTP_STATUS__(\d{3})\s*$/);
+    const statusCode = m ? Number(m[1]) : 0;
+    const text = m ? out.slice(0, m.index) : out;
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    return { ok: statusCode >= 200 && statusCode < 300, status: statusCode, text, data };
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* noop */ }
+  }
 }
 
 function facebookApiError(prefix, res, payload) {
@@ -193,19 +225,27 @@ export async function uploadVideoToFacebookReel({
   // 2) Upload local file bytes
   const total = stat.size;
   if (typeof onProgress === "function") onProgress({ phase: "upload", loaded: 0, total });
-  const uploadRes = await fetchImpl(safeUploadUrl, {
-    method: "POST",
-    headers: {
-      Authorization: `OAuth ${cfg.accessToken}`,
-      offset: "0",
-      file_size: String(total),
-      "Content-Type": "application/octet-stream",
-    },
-    body: fs.readFileSync(filePath),
-    duplex: "half",
-  });
-  const uploadPayload = await readJsonResponse(uploadRes);
-  if (!uploadRes.ok) throw facebookApiError("Facebook upload falló", uploadRes, uploadPayload);
+  let uploadPayload;
+  let uploadRes;
+  if (fetchImpl && fetchImpl !== fetch) {
+    uploadRes = await fetchImpl(safeUploadUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `OAuth ${cfg.accessToken}`,
+        offset: "0",
+        file_size: String(total),
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(total),
+      },
+      body: fs.readFileSync(filePath),
+    });
+    uploadPayload = await readJsonResponse(uploadRes);
+    if (!uploadRes.ok) throw facebookApiError("Facebook upload falló", uploadRes, uploadPayload);
+  } else {
+    uploadPayload = uploadWithCurl({ uploadUrl: safeUploadUrl, accessToken: cfg.accessToken, filePath, total });
+    uploadRes = { status: uploadPayload.status, ok: uploadPayload.ok };
+    if (!uploadPayload.ok) throw facebookApiError("Facebook upload falló", uploadRes, uploadPayload);
+  }
   if (uploadPayload.data && uploadPayload.data.success === false) {
     throw facebookApiError("Facebook upload rechazado", uploadRes, uploadPayload);
   }

@@ -1,0 +1,19 @@
+{
+  "platform": "instagram",
+  "igUserId": "17841449371895841",
+  "pageId": "1494085403790407",
+  "containerId": "18053672936645730",
+  "mediaId": "18126952651964749",
+  "statusCode": "FINISHED",
+  "caption": "Puigdemont renuncia a su escaño: \"Se ha cerrado el ciclo que me llevó al exilio\"\nCarles Puigdemont · Parlament de Catalunya\n\nEditado con El Panoramax.",
+  "uploadedAt": "2026-12-18T10:35:58.090Z",
+  "graphVersion": "v20.0",
+  "status": {
+    "id": "18053672936645730",
+    "status": "Finished: Media has been uploaded and it is ready to be published.",
+    "status_code": "FINISHED"
+  },
+  "slug": "wlongszr9d0",
+  "file": "reels/published/wlongszr9d0/final.mp4",
+  "configPath": "secrets/facebook/page.json"
+}
