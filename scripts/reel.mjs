@@ -14,6 +14,7 @@ import {
   buildSceneHtml,
   captionsForClip,
   clipDuration,
+  durationWarnings,
   ensureDir,
   exists,
   normalizeCaptions,
@@ -24,12 +25,15 @@ import {
   readText,
   resolveSlug,
   round2,
+  secondsToClock,
+  slugify,
   tightenEdl,
   transcriptToSegments,
   validateEdl,
   writeJson,
   writeText,
 } from "./lib/reel-utils.mjs";
+import { uploadVideoToYouTube } from "./lib/youtube-upload.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -45,15 +49,22 @@ function usage() {
   node scripts/reel.mjs select --slug <slug> [--force] [--tighten]
   node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.45] [--min-silence 0.7] [--pad 0.12] [--all] [--dry-run] [--force]
   node scripts/reel.mjs compose --slug <slug> [--force]
+  node scripts/reel.mjs split --slug <slug> [--min-seconds 8] [--max-seconds 120] [--scene-threshold 0.30] [--force] [--compose] [--export --approve "APROBAR VIDEO"]
+  node scripts/reel.mjs merge --slug <slug> [--parts slug-a,slug-b,...] [--out nombre] [--force]
   node scripts/reel.mjs preview --slug <slug>
-  node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO"
+  node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO" [--all]
+  node scripts/reel.mjs upload --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--tags "a,b"] [--privacy private|unlisted|public] [--category-id 25]
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
 - Los comandos no sobrescriben artefactos manuales salvo --force.
 - La exportación final requiere aprobación explícita.
 - Para audio en otro idioma: analyze con --language auto (o idioma origen), luego captions para generar cues en español y revisarlos.
-- tighten recorta pausas/silencios dentro de los clips seleccionados (micro-cortes en ranges de la EDL) para hacer el Reel más dinámico, sin eliminar palabras.`);
+- tighten recorta pausas/silencios dentro de los clips seleccionados (micro-cortes en ranges de la EDL) para hacer el Reel más dinámico, sin eliminar palabras.
+- Duración: objetivo 60s, máximo 120s (margen flexible). Se prioriza 60s.
+- split divide automáticamente por cambio de plano (sin confirmación manual) y genera una salida por segmento/grupo.
+- merge une los vídeos finales generados en uno solo.
+- upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -123,6 +134,9 @@ function pathsFor(slug) {
     candidatesJson: path.join(work, "candidates.json"),
     edlJson: path.join(work, "edit-decision-list.json"),
     reviewMd: path.join(work, "REVIEW.md"),
+    silencesJson: path.join(work, "silences.json"),
+    scenesJson: path.join(work, "scenes.json"),
+    splitManifestJson: path.join(work, "split-manifest.json"),
     keyframesDir: path.join(work, "keyframes"),
     hfDir: path.join(work, "hyperframes"),
     hfIndex: path.join(work, "hyperframes", "index.html"),
@@ -173,10 +187,16 @@ function doctor() {
     }
   }
 
+  const ytClientSecret = path.join(ROOT, "secrets/youtube/client_secret.json");
+  const ytToken = path.join(ROOT, "secrets/youtube/token.json");
+  console.log(`- youtube client_secret: ${exists(ytClientSecret) ? "ok" : "NO (secrets/youtube/client_secret.json)"}`);
+  console.log(`- youtube token: ${exists(ytToken) ? "ok (autorizado)" : "pendiente (se generará en el primer upload)"}`);
+
   console.log("\nNotas:");
   console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
   console.log("- La transcripción usa `npx hyperframes transcribe --model small --language es`; el primer uso puede descargar whisper-cpp/modelo.");
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
+  console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
 }
 
 function cmdIngest(args) {
@@ -368,6 +388,22 @@ function cmdAnalyze(args) {
     console.warn(`No se pudieron detectar silencios: ${e.message}`);
   }
 
+  // Detectar cambios de plano/escena (best effort) para split automático
+  try {
+    const sceneThreshold = args["scene-threshold"] !== undefined ? Number(args["scene-threshold"]) : 0.30;
+    const sceneChanges = detectSceneChanges(p.sourceMp4, { threshold: Number.isFinite(sceneThreshold) ? sceneThreshold : 0.30 });
+    writeJson(path.join(p.work, "scenes.json"), {
+      slug,
+      createdAt: nowIso(),
+      threshold: Number.isFinite(sceneThreshold) ? sceneThreshold : 0.30,
+      count: sceneChanges.length,
+      changes: sceneChanges,
+    });
+    console.log(`Cambios de plano detectados: ${sceneChanges.length}`);
+  } catch (e) {
+    console.warn(`No se pudieron detectar cambios de plano: ${e.message}`);
+  }
+
   // Keyframes / scene changes (best effort)
   ensureDir(p.keyframesDir);
   const existingFrames = fs.readdirSync(p.keyframesDir).filter((f) => /\.(jpg|png)$/.test(f));
@@ -477,6 +513,32 @@ function detectSilences(file) {
     }
   }
   return silences;
+}
+
+function detectSceneChanges(file, { threshold = 0.30 } = {}) {
+  // Usa el filtro scene de ffmpeg y recoge pts_time de frames donde scene score > threshold.
+  const res = run("ffmpeg", [
+    "-v", "info", "-i", file,
+    "-filter:v", `select='gt(scene,${threshold})',showinfo`,
+    "-f", "null", "-",
+  ], { stdio: "pipe" });
+  const text = (res.stderr || "") + (res.stdout || "");
+  const times = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.includes("Parsed_showinfo")) continue;
+    const m = line.match(/pts_time:([0-9.]+)/);
+    if (m) {
+      const t = Number(m[1]);
+      if (Number.isFinite(t) && t > 0) times.push(round2(t));
+    }
+  }
+  // dedupe/ordenar y eliminar cambios demasiado cercanos
+  const uniq = [...new Set(times)].sort((a, b) => a - b);
+  const merged = [];
+  for (const t of uniq) {
+    if (!merged.length || t - merged[merged.length - 1] >= 0.5) merged.push(t);
+  }
+  return merged.map((time, i) => ({ id: `scene-${String(i + 1).padStart(3, "0")}`, time }));
 }
 
 function cmdCaptions(args) {
@@ -664,8 +726,10 @@ function cmdTighten(args) {
     const oldDur = old ? clipDuration(old) : null;
     console.log(`- ${clip.id}: ${ranges.length} rango(s), ${clipDuration(clip)}s${oldDur !== null ? ` (antes ${oldDur}s)` : ""}`);
   }
-  if (afterDur > TARGET.maxDuration) {
-    console.log(`Aviso: la duración seleccionada (${afterDur}s) supera ${TARGET.maxDuration}s. Ajusta la EDL antes de componer.`);
+  if (afterDur > (TARGET.maxDuration || 120)) {
+    console.log(`Aviso: la duración seleccionada (${afterDur}s) supera el máximo ${TARGET.maxDuration}s. Ajusta la EDL antes de componer.`);
+  } else if (afterDur > (TARGET.preferredDuration || 60)) {
+    console.log(`Aviso: la duración seleccionada (${afterDur}s) supera el objetivo de ${TARGET.preferredDuration}s (se permite hasta ${TARGET.maxDuration}s).`);
   }
 
   if (dryRun) {
@@ -703,7 +767,13 @@ function cmdCompose(args) {
     const ranges = Array.isArray(c.ranges) && c.ranges.length ? c.ranges : [{ start: c.start, end: c.end }];
     return a + ranges.reduce((s, r) => s + (r.end - r.start), 0);
   }, 0));
-  if (total > TARGET.maxDuration) throw new Error(`Duración seleccionada ${total}s supera ${TARGET.maxDuration}s.`);
+  const durW = durationWarnings({ clips: selected.map((c) => ({ ...c, selected: true })) });
+  if (total > (TARGET.maxDuration || 120)) {
+    throw new Error(`Duración seleccionada ${total}s supera el máximo ${TARGET.maxDuration}s.`);
+  }
+  if (durW.warnings.length) {
+    for (const w of durW.warnings) console.log(`Aviso: ${w}`);
+  }
 
   // Prefer captions.es.json (artefacto editable) sobre EDL.subtitles; fallback a EDL.
   let captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
@@ -789,10 +859,384 @@ function cmdPreview(args) {
   if (res.status !== 0) process.exit(res.status || 1);
 }
 
-function cmdExport(args) {
+function findSplitParts(slug) {
+  const base = pathsFor(slug);
+  const manifest = readJson(base.splitManifestJson, null);
+  if (manifest?.parts?.length) return manifest.parts.map((p) => p.slug).filter(Boolean);
+  const workRoot = path.join(REELS, "work");
+  if (!exists(workRoot)) return [];
+  return fs.readdirSync(workRoot)
+    .filter((name) => name.startsWith(`${slug}-part-`) && exists(path.join(workRoot, name, "edit-decision-list.json")))
+    .sort();
+}
+
+function snapToSilence(time, silences, { window = 0.75 } = {}) {
+  if (!Array.isArray(silences) || !silences.length) return time;
+  let best = time;
+  let bestDist = window + 0.001;
+  for (const s of silences) {
+    const start = Number(s.start);
+    const end = Number(s.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    // prefer cut at silence midpoint/end/start depending closeness
+    const candidates = [start, end, round2((start + end) / 2)];
+    for (const c of candidates) {
+      const d = Math.abs(c - time);
+      if (d < bestDist) { bestDist = d; best = c; }
+    }
+  }
+  return round2(best);
+}
+
+function splitRangeByMax({ start, end, maxSeconds, silences, words }) {
+  const out = [];
+  let cursor = start;
+  while (end - cursor > maxSeconds + 0.2) {
+    const target = cursor + maxSeconds;
+    let cut = snapToSilence(target, silences, { window: 1.2 });
+    // fallback to nearest word boundary
+    if (Math.abs(cut - target) > 1.2 && Array.isArray(words) && words.length) {
+      let best = target;
+      let bestDist = 2.0;
+      for (const w of words) {
+        const we = Number(w.end);
+        if (!Number.isFinite(we) || we <= cursor + 5 || we >= end - 2) continue;
+        const d = Math.abs(we - target);
+        if (d < bestDist) { bestDist = d; best = we; }
+      }
+      cut = round2(best);
+    }
+    // guardrails
+    if (cut <= cursor + 5) cut = round2(cursor + maxSeconds);
+    if (cut >= end - 2) { cut = round2(end); }
+    if (cut <= cursor || cut >= end) { out.push({ start: round2(cursor), end: round2(end) }); return out; }
+    out.push({ start: round2(cursor), end: round2(cut) });
+    cursor = cut;
+  }
+  if (end - cursor > 0.2) out.push({ start: round2(cursor), end: round2(end) });
+  return out;
+}
+
+function buildAutoSplitSegments({ duration, sceneChanges, silences, words, minSeconds = 8, maxSeconds = 120 }) {
+  const cutPoints = [0, ...(sceneChanges || []).map((s) => Number(s.time)).filter((t) => Number.isFinite(t) && t > 0 && t < duration), duration]
+    .map((t) => round2(t))
+    .sort((a, b) => a - b);
+  // unique
+  const pts = [];
+  for (const t of cutPoints) {
+    if (!pts.length || t - pts[pts.length - 1] >= 0.25) pts.push(t);
+  }
+  if (pts[pts.length - 1] < duration) pts.push(round2(duration));
+  if (pts[0] > 0) pts.unshift(0);
+
+  // snap boundaries (except 0 and duration) to silence
+  for (let i = 1; i < pts.length - 1; i++) {
+    pts[i] = Math.max(0, Math.min(duration, snapToSilence(pts[i], silences, { window: 0.75 })));
+  }
+  // re-sort / dedupe after snapping
+  const snapped = [0];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const t = pts[i];
+    if (t > snapped[snapped.length - 1] + 0.25 && t < duration - 0.25) snapped.push(round2(t));
+  }
+  snapped.push(round2(duration));
+
+  let segs = [];
+  for (let i = 0; i < snapped.length - 1; i++) {
+    const start = snapped[i];
+    const end = snapped[i + 1];
+    if (end - start > 0.2) segs.push({ start: round2(start), end: round2(end) });
+  }
+
+  // merge tiny segments
+  const merged = [];
+  for (const seg of segs) {
+    if (!merged.length) { merged.push({ ...seg }); continue; }
+    const prev = merged[merged.length - 1];
+    const prevDur = prev.end - prev.start;
+    const dur = seg.end - seg.start;
+    if (dur < minSeconds) {
+      prev.end = seg.end;
+    } else if (prevDur < minSeconds) {
+      prev.end = seg.end;
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+  // if last is tiny, merge back
+  while (merged.length > 1 && (merged[merged.length - 1].end - merged[merged.length - 1].start) < minSeconds) {
+    const last = merged.pop();
+    merged[merged.length - 1].end = last.end;
+  }
+  segs = merged;
+
+  // split too-long segments
+  const finalSegs = [];
+  for (const seg of segs) {
+    if (seg.end - seg.start > maxSeconds + 0.2) {
+      finalSegs.push(...splitRangeByMax({ ...seg, maxSeconds, silences, words }));
+    } else {
+      finalSegs.push(seg);
+    }
+  }
+
+  return finalSegs
+    .map((s, i) => ({ id: `part-${String(i + 1).padStart(3, "0")}`, start: round2(s.start), end: round2(s.end), duration: round2(s.end - s.start) }))
+    .filter((s) => s.duration > 0.5);
+}
+
+function ensureSymlinkOrCopy(target, linkPath) {
+  if (exists(linkPath)) return;
+  ensureDir(path.dirname(linkPath));
+  try {
+    fs.symlinkSync(target, linkPath);
+  } catch {
+    fs.copyFileSync(target, linkPath);
+  }
+}
+
+function cmdSplit(args) {
   const slug = resolveSlug(args);
-  const p = pathsFor(slug);
+  const base = pathsFor(slug);
+  ensureBaseDirs(base);
+  if (!exists(base.sourceMp4)) throw new Error(`No existe fuente: ${base.sourceMp4}. Ejecuta ingest primero.`);
+  if (!exists(base.analysisJson)) throw new Error(`No existe analysis.json: ${base.analysisJson}. Ejecuta analyze primero.`);
+
+  const force = Boolean(args.force);
+  const composeAlso = Boolean(args.export) || args.compose === true || (args.compose === undefined && !args["no-compose"]);
+  const doExport = Boolean(args.export);
   const approve = String(args.approve || "");
+  const minSeconds = args["min-seconds"] !== undefined ? Number(args["min-seconds"]) : 8;
+  const maxSeconds = args["max-seconds"] !== undefined ? Number(args["max-seconds"]) : Number(TARGET.maxDuration || 120);
+  const sceneThreshold = args["scene-threshold"] !== undefined ? Number(args["scene-threshold"]) : 0.30;
+  for (const [name, val] of [["min-seconds", minSeconds], ["max-seconds", maxSeconds], ["scene-threshold", sceneThreshold]]) {
+    if (!Number.isFinite(val) || val <= 0) throw new Error(`Valor inválido para --${name}: ${args[name]}`);
+  }
+
+  const analysis = readJson(base.analysisJson, {});
+  const duration = Number(analysis.duration) || 0;
+  if (!duration) throw new Error("No se pudo leer la duración del vídeo desde analysis.json.");
+
+  let sceneData = exists(base.scenesJson) ? readJson(base.scenesJson, null) : null;
+  if (!sceneData || !Array.isArray(sceneData.changes) || (force && !args["keep-scenes"])) {
+    console.log("Detectando cambios de plano...");
+    const changes = detectSceneChanges(base.sourceMp4, { threshold: sceneThreshold });
+    sceneData = { slug, createdAt: nowIso(), threshold: sceneThreshold, count: changes.length, changes };
+    writeJson(base.scenesJson, sceneData);
+    console.log(`Cambios de plano detectados: ${changes.length}`);
+  }
+  const sceneChanges = Array.isArray(sceneData?.changes) ? sceneData.changes : [];
+
+  const silencesData = exists(base.silencesJson) ? readJson(base.silencesJson, null) : null;
+  const silences = Array.isArray(silencesData?.silences) ? silencesData.silences : [];
+  const transcript = exists(base.transcriptJson) ? readJson(base.transcriptJson, []) : [];
+  const words = Array.isArray(transcript) || (transcript && Array.isArray(transcript.segments)) || (transcript && Array.isArray(transcript.words))
+    ? (function () { try { return normalizeTranscript(transcript); } catch { return []; } })()
+    : [];
+
+  const segments = buildAutoSplitSegments({
+    duration,
+    sceneChanges,
+    silences,
+    words,
+    minSeconds,
+    maxSeconds: Math.max(minSeconds + 1, maxSeconds),
+  });
+  if (!segments.length) throw new Error("No se pudieron generar segmentos de split.");
+
+  const manifest = {
+    version: 1,
+    slug,
+    createdAt: nowIso(),
+    source: path.relative(ROOT, base.sourceMp4),
+    duration,
+    rule: "shot-change",
+    options: { minSeconds, maxSeconds, sceneThreshold },
+    sceneChanges: sceneChanges.length,
+    parts: [],
+  };
+
+  console.log(`\nSplit automático por cambio de plano (${segments.length} segmentos):`);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const partSlug = `${slug}-part-${String(i + 1).padStart(3, "0")}`;
+    const part = pathsFor(partSlug);
+    ensureBaseDirs(part);
+
+    // Reutilizar fuente y metadatos
+    if (!exists(part.sourceMp4) || force) {
+      ensureDir(part.sourceDir);
+      try {
+        if (exists(part.sourceMp4)) fs.rmSync(part.sourceMp4, { force: true });
+        fs.symlinkSync(base.sourceMp4, part.sourceMp4);
+      } catch {
+        fs.copyFileSync(base.sourceMp4, part.sourceMp4);
+      }
+    }
+    // Copiar artefactos de análisis para no retranscribir
+    for (const [src, dst] of [
+      [base.inputJson, part.inputJson],
+      [base.metadataJson, part.metadataJson],
+      [base.analysisJson, part.analysisJson],
+      [base.transcriptJson, part.transcriptJson],
+      [base.silencesJson, part.silencesJson],
+      [base.scenesJson, part.scenesJson],
+      [base.captionsJson, part.captionsJson],
+    ]) {
+      if (exists(src) && (!exists(dst) || force)) fs.copyFileSync(src, dst);
+    }
+
+    const clip = {
+      id: "clip-001",
+      start: seg.start,
+      end: seg.end,
+      duration: seg.duration,
+      speaker: "",
+      location: "",
+      title: suggestHeadlineFromTranscript(words, seg.start, seg.end) || `Parte ${i + 1}`,
+      headline: suggestHeadlineFromTranscript(words, seg.start, seg.end) || `Parte ${i + 1}`,
+      titlePosition: "bottom",
+      quote: quoteFromTranscript(words, seg.start, seg.end),
+      reason: "Segmento generado automáticamente por cambio de plano.",
+      confidence: "media",
+      contextNeeded: "Verificar contexto antes de publicar.",
+      warnings: ["Segmento generado automáticamente por cambio de plano (sin confirmación manual). Revisar si es necesario mergear."],
+      selected: true,
+    };
+    const edl = buildEdl({ source: path.relative(ROOT, part.sourceMp4), candidates: [clip], subtitles: exists(part.captionsJson) ? readJson(part.captionsJson) : null });
+    // Force selected
+    edl.clips = edl.clips.map((c) => ({ ...c, selected: true }));
+    edl.summary.selectedCount = edl.clips.filter((c) => c.selected).length;
+    edl.summary.selectedDuration = round2(edl.clips.filter((c) => c.selected).reduce((a, c) => a + clipDuration(c), 0));
+    writeJson(part.edlJson, edl);
+    writeText(part.reviewMd, buildReviewMarkdown({ slug: partSlug, source: edl.source, selectedClips: edl.clips.filter((c) => c.selected), subtitles: edl.subtitles || null, silences }));
+
+    manifest.parts.push({
+      index: i + 1,
+      slug: partSlug,
+      start: seg.start,
+      end: seg.end,
+      duration: seg.duration,
+      edl: path.relative(ROOT, part.edlJson),
+      finalMp4: path.relative(ROOT, part.finalMp4),
+    });
+
+    console.log(`- ${partSlug}: ${secondsToClock(seg.start)} -> ${secondsToClock(seg.end)} (${seg.duration}s)`);
+
+    if (composeAlso) {
+      try {
+        cmdCompose({ slug: partSlug, force: true });
+      } catch (e) {
+        console.warn(`  No se pudo componer ${partSlug}: ${e.message}`);
+      }
+    }
+    if (doExport) {
+      try {
+        exportOne(partSlug, approve);
+      } catch (e) {
+        console.warn(`  No se pudo exportar ${partSlug}: ${e.message}`);
+      }
+    }
+  }
+
+  writeJson(base.splitManifestJson, manifest);
+  console.log(`\nManifest guardado: ${base.splitManifestJson}`);
+  console.log(`Total partes: ${manifest.parts.length}`);
+  console.log("Sin confirmación manual. Si quieres unir todo: node scripts/reel.mjs merge --slug " + slug);
+}
+
+function quoteFromTranscript(words, start, end) {
+  const text = (words || [])
+    .filter((w) => Number(w.end) > start && Number(w.start) < end)
+    .map((w) => w.text)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text || "Transcripción no disponible para este tramo.";
+}
+
+function suggestHeadlineFromTranscript(words, start, end) {
+  const text = quoteFromTranscript(words, start, end);
+  if (!text || text === "Transcripción no disponible para este tramo.") return null;
+  // reuse suggestHeadline-like logic locally simple
+  const clean = text.replace(/\s+/g, " ").trim();
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  let headline = (sentences[0] || clean).replace(/^["'“”¿¡\s]+/, "").trim();
+  headline = headline.charAt(0).toUpperCase() + headline.slice(1);
+  if (headline.length > 95) headline = headline.slice(0, 92).trim() + "...";
+  return headline;
+}
+
+function cmdMerge(args) {
+  const slug = resolveSlug(args);
+  const base = pathsFor(slug);
+  ensureBaseDirs(base);
+  const force = Boolean(args.force);
+  const outName = String(args.out || "merged");
+  const outSlug = `${slug}-${outName}`.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  const out = pathsFor(outSlug);
+
+  let partSlugs = [];
+  if (args.parts) {
+    partSlugs = String(args.parts).split(",").map((s) => slugify(s.trim())).filter(Boolean);
+  } else {
+    partSlugs = findSplitParts(slug);
+  }
+  if (!partSlugs.length) throw new Error(`No se encontraron partes para mergear. Usa --parts o ejecuta split para "${slug}".`);
+
+  const finals = [];
+  for (const ps of partSlugs) {
+    const p = pathsFor(ps);
+    if (!exists(p.finalMp4)) throw new Error(`Falta el vídeo final de la parte ${ps}: ${p.finalMp4}. Exporta las partes primero.`);
+    finals.push(p.finalMp4);
+  }
+
+  if (exists(out.finalMp4) && !force) {
+    throw new Error(`Ya existe ${out.finalMp4}. Usa --force para sobrescribir.`);
+  }
+  ensureDir(out.published);
+  ensureDir(out.work);
+
+  // concat demuxer
+  const listFile = path.join(out.work, "merge-list.txt");
+  const listContent = finals.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n") + "\n";
+  writeText(listFile, listContent);
+
+  const mergedTmp = path.join(out.published, "merged.tmp.mp4");
+  console.log(`Mergeando ${finals.length} vídeos en ${outSlug}...`);
+  // Try stream copy first
+  let res = run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", mergedTmp], { stdio: "pipe" });
+  if (res.status !== 0) {
+    console.log("Copy concat falló, re-codificando...");
+    res = runOrThrow("ffmpeg", [
+      "-y", "-f", "concat", "-safe", "0", "-i", listFile,
+      "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=30",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+      "-c:a", "aac", "-b:a", "192k",
+      "-movflags", "+faststart",
+      mergedTmp,
+    ], { stdio: "inherit" });
+  } else {
+    // ensure stderr not hiding issues; but ok
+  }
+
+  fs.renameSync(mergedTmp, out.finalMp4);
+  const probe = ffprobeJson(out.finalMp4);
+  const dur = Number(probe.format?.duration || 0);
+  writeJson(path.join(out.work, "merge.json"), {
+    slug: outSlug,
+    createdAt: nowIso(),
+    sourceSlug: slug,
+    parts: partSlugs,
+    finals,
+    duration: round2(dur),
+    output: path.relative(ROOT, out.finalMp4),
+  });
+  console.log(`Merge creado: ${out.finalMp4} (${round2(dur)}s)`);
+}
+
+function exportOne(slug, approve) {
+  const p = pathsFor(slug);
   if (approve !== "APROBAR VIDEO") {
     throw new Error('Exportación bloqueada. Debes pasar --approve "APROBAR VIDEO".');
   }
@@ -800,22 +1244,22 @@ function cmdExport(args) {
   const edl = exists(p.edlJson) ? readJson(p.edlJson) : null;
   if (edl) {
     const errors = validateEdl(edl);
-    if (errors.length) throw new Error(`EDL inválida:\n- ${errors.join("\n- ")}`);
+    if (errors.length) throw new Error(`EDL inválida (${slug}):\n- ${errors.join("\n- ")}`);
   }
 
-  console.log("Ejecutando hyperframes check...");
+  console.log(`\n[${slug}] Ejecutando hyperframes check...`);
   const check = hyperframes(["check", "--json"], { cwd: p.hfDir });
   process.stdout.write(check.stdout || "");
   process.stderr.write(check.stderr || "");
-  if (check.status !== 0) throw new Error("hyperframes check falló. Corrige errores antes de exportar.");
+  if (check.status !== 0) throw new Error(`hyperframes check falló (${slug}). Corrige errores antes de exportar.`);
 
   ensureDir(p.published);
   const out = p.finalMp4;
-  console.log("Renderizando...");
+  console.log(`[${slug}] Renderizando...`);
   const render = hyperframes(["render", "--quality", "delivery", "-o", out], { cwd: p.hfDir, stdio: "inherit" });
   if (render.status !== 0) process.exit(render.status || 1);
 
-  console.log("Aplicando loudnorm (ffmpeg)...");
+  console.log(`[${slug}] Aplicando loudnorm (ffmpeg)...`);
   const loudTmp = out.replace(/\.mp4$/i, ".loudnorm.tmp.mp4");
   try {
     runOrThrow("ffmpeg", [
@@ -829,10 +1273,10 @@ function cmdExport(args) {
     fs.renameSync(loudTmp, out);
   } catch (e) {
     if (exists(loudTmp)) fs.rmSync(loudTmp, { force: true });
-    throw new Error(`Fallo aplicando loudnorm: ${e.message}`);
+    throw new Error(`Fallo aplicando loudnorm (${slug}): ${e.message}`);
   }
 
-  console.log("Verificando salida (resolución/fps/duración)...");
+  console.log(`[${slug}] Verificando salida (resolución/fps/duración)...`);
   const probe = ffprobeJson(out);
   const v = (probe.streams || []).find((s) => s.codec_type === "video") || {};
   const w = Number(v.width || 0);
@@ -842,15 +1286,152 @@ function cmdExport(args) {
   const issues = [];
   if (w !== 1080 || h !== 1920) issues.push(`Resolución ${w}x${h} (esperado 1080x1920)`);
   if (Math.abs(fps - 30) > 1.5) issues.push(`FPS ${fps} (esperado ~30)`);
-  if (dur > 56) issues.push(`Duración ${round2(dur)}s (>56s)`);
-  if (issues.length) throw new Error(`Verificación fallida:\n- ${issues.join("\n- ")}`);
+  const maxAllowed = Number(TARGET.maxDuration || 120) + Number(TARGET.hardTolerance || 3);
+  if (dur > maxAllowed) issues.push(`Duración ${round2(dur)}s (>${maxAllowed}s)`);
+  if (issues.length) throw new Error(`Verificación fallida (${slug}):\n- ${issues.join("\n- ")}`);
 
-  console.log("Eliminando metadatos del vídeo final...");
+  console.log(`[${slug}] Eliminando metadatos del vídeo final...`);
   stripMediaMetadata(out);
-  console.log(`Exportación final creada: ${out}`);
+  console.log(`[${slug}] Exportación final creada: ${out}`);
+  return out;
 }
 
-function main() {
+function pickUploadFile(p, explicitFile) {
+  if (explicitFile) {
+    const f = path.resolve(String(explicitFile));
+    if (!exists(f)) throw new Error(`No existe el archivo indicado: ${f}`);
+    return f;
+  }
+  if (exists(p.finalMp4)) return p.finalMp4;
+  throw new Error(`No se encontró vídeo para subir. Exporta primero (${p.finalMp4}) o pasa --file <ruta.mp4>.`);
+}
+
+function buildUploadMetadata({ p, args }) {
+  const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
+  const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
+  const selected = (edl?.clips || []).filter((c) => c.selected);
+  const primary = selected[0] || (edl?.clips || [])[0] || null;
+
+  const titleArg = args.title ? String(args.title).trim() : "";
+  const title =
+    titleArg ||
+    (primary?.headline && String(primary.headline).trim()) ||
+    (primary?.title && String(primary.title).trim()) ||
+    p.slug;
+
+  const descArg = args.description ? String(args.description).trim() : "";
+  let description = descArg;
+  if (!description) {
+    const lines = [];
+    if (primary?.headline) lines.push(String(primary.headline).trim());
+    const speaker = primary?.speaker && primary.speaker !== "Interlocutor desconocido" ? String(primary.speaker).trim() : "";
+    const location = primary?.location ? String(primary.location).trim() : "";
+    const ctx = [speaker, location].filter(Boolean).join(" · ");
+    if (ctx) lines.push(ctx);
+    if (primary?.quote) {
+      const q = String(primary.quote).trim();
+      if (q) lines.push("", `"${q}"`);
+    }
+    if (input?.source?.url) lines.push("", `Fuente: ${input.source.url}`);
+    else if (input?.source?.file) lines.push("", `Fuente: archivo local`);
+    lines.push("", "Editado con El Panoramax.");
+    description = lines.join("\n").trim();
+  }
+
+  const tagsArg = args.tags ? String(args.tags) : "";
+  const tags = tagsArg
+    ? tagsArg.split(",").map((t) => t.trim()).filter(Boolean)
+    : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean);
+
+  const privacyStatus = String(args.privacy || "private").trim();
+  const allowedPrivacy = new Set(["private", "unlisted", "public"]);
+  if (!allowedPrivacy.has(privacyStatus)) {
+    throw new Error(`--privacy inválido: "${privacyStatus}". Usa private|unlisted|public.`);
+  }
+
+  const categoryId = String(args["category-id"] || args.categoryId || "25");
+  return { title, description, tags, privacyStatus, categoryId };
+}
+
+async function cmdUpload(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const approve = String(args.approve || "");
+  if (approve !== "APROBAR UPLOAD") {
+    throw new Error('Subida bloqueada. Debes pasar --approve "APROBAR UPLOAD" (la subida publica contenido en YouTube).');
+  }
+
+  const filePath = pickUploadFile(p, args.file);
+  const { title, description, tags, privacyStatus, categoryId } = buildUploadMetadata({ p, args });
+
+  const clientSecretPath = path.resolve(String(args["client-secret"] || path.join(ROOT, "secrets/youtube/client_secret.json")));
+  const tokenPath = path.resolve(String(args["token"] || path.join(ROOT, "secrets/youtube/token.json")));
+
+  console.log(`Subiendo a YouTube (${privacyStatus})`);
+  console.log(`- archivo: ${filePath}`);
+  console.log(`- título: ${title}`);
+  console.log(`- client_secret: ${path.relative(ROOT, clientSecretPath)}`);
+  console.log(`- token: ${path.relative(ROOT, tokenPath)}`);
+
+  const result = await uploadVideoToYouTube({
+    clientSecretPath,
+    tokenPath,
+    filePath,
+    title,
+    description,
+    tags,
+    privacyStatus,
+    categoryId,
+    onProgress: ({ loaded, total }) => {
+      if (!total) return;
+      const pct = ((loaded / total) * 100).toFixed(1);
+      process.stdout.write(`\r  progreso: ${pct}% (${(loaded / (1024 * 1024)).toFixed(1)}/${(total / (1024 * 1024)).toFixed(1)} MB)   `);
+    },
+  });
+
+  process.stdout.write("\n");
+  const receipt = {
+    ...result,
+    slug,
+    file: path.relative(ROOT, filePath),
+    privacyStatus,
+    title,
+    description,
+    tags,
+    categoryId,
+    clientSecretPath: path.relative(ROOT, clientSecretPath),
+    tokenPath: path.relative(ROOT, tokenPath),
+  };
+  const receiptPath = path.join(p.published, "upload.json");
+  ensureDir(p.published);
+  writeJson(receiptPath, receipt);
+
+  console.log(`Subida completada.`);
+  console.log(`- id: ${result.id}`);
+  console.log(`- url: ${result.url}`);
+  console.log(`- estado: ${result.privacyStatus}`);
+  console.log(`- recibo: ${receiptPath}`);
+  return result;
+}
+
+function cmdExport(args) {
+  const slug = resolveSlug(args);
+  const approve = String(args.approve || "");
+  if (args.all) {
+    const base = pathsFor(slug);
+    const manifest = readJson(path.join(base.work, "split-manifest.json"), null);
+    const parts = manifest?.parts?.length ? manifest.parts.map((p) => p.slug) : findSplitParts(slug);
+    if (!parts.length) throw new Error(`No se encontraron partes para "${slug}". Ejecuta split primero o pasa --parts.`);
+    console.log(`Exportando ${parts.length} partes de ${slug}...`);
+    const outs = [];
+    for (const partSlug of parts) outs.push(exportOne(partSlug, approve));
+    console.log(`\nExportación completada: ${outs.length} vídeos.`);
+    return;
+  }
+  exportOne(slug, approve);
+}
+
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   const cmd = args.command;
   try {
@@ -862,8 +1443,11 @@ function main() {
     if (cmd === "select") return cmdSelect(args);
     if (cmd === "tighten") return cmdTighten(args);
     if (cmd === "compose") return cmdCompose(args);
+    if (cmd === "split") return cmdSplit(args);
+    if (cmd === "merge") return cmdMerge(args);
     if (cmd === "preview") return cmdPreview(args);
     if (cmd === "export") return cmdExport(args);
+    if (cmd === "upload") return await cmdUpload(args);
     usage();
     process.exitCode = 1;
   } catch (err) {

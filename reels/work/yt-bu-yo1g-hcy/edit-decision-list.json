@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "source": "reels/incoming/yt-bu-yo1g-hcy/source/source.mp4",
+  "format": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "preferredDuration": 60,
+    "maxDuration": 120,
+    "hardTolerance": 3
+  },
+  "createdAt": "2026-12-18T00:00:38.577Z",
+  "approved": false,
+  "approvalPhraseRequired": "APROBAR VIDEO",
+  "clips": [],
+  "summary": {
+    "candidateCount": 0,
+    "selectedCount": 0,
+    "selectedDuration": 0,
+    "preferredDuration": 60,
+    "maxDuration": 120,
+    "overPreferred": false
+  }
+}

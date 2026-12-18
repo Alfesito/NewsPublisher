@@ -15,6 +15,7 @@ Usa esta skill al redactar títulos, subtítulos, identificaciones y composició
 - Usar el título/descripción/metadatos de la fuente como pista para identificar tema, interlocutor o lugar; confirmar solo con evidencia.
 - El headline debe resumir el tramo seleccionado completo, no solo el inicio.
 - No convertir una cita en titular si pierde matices esenciales.
+- Si la transcripción no es fiable o no hay texto verificable, **no mostrar textos inventados en pantalla** (ni headline ni cita). Dejar el vídeo sin rótulos de texto y marcarlo para revisión manual.
 
 ## Subtítulos
 
@@ -25,16 +26,17 @@ Usa esta skill al redactar títulos, subtítulos, identificaciones y composició
 - Cuando el audio está en otro idioma, mostrar subtítulos en español fieles al sentido original.
 - Modo recomendado: mostrar primero el `headline` (resumen) y, después, los subtítulos traducidos en la misma zona inferior.
 - La traducción debe revisarse antes de exportar; no publicar subtítulos automáticos sin revisión.
+- Si no hay transcripción fiable, **no generar subtítulos** ni texto en pantalla; dejar solo audio/vídeo original y marcar revisión manual.
 
 ## Visual
 
 - Formato 1080x1920, 30 fps.
 - Branding discreto de El Panoramax.
 - Texto en pantalla en dos zonas:
-  - **Arriba**: quién habla y dónde, si es posible (`speaker` + `location`). Pequeño, discreto, en zona segura.
+  - **Arriba**: quién habla y/o dónde (`speaker` + `location`) solo cuando se sepa. Pequeño, discreto, en zona segura.
   - **Abajo**: frase corta que resuma qué ha pasado o qué piensa/defiende (`headline`).
 - Si hay subtítulos de traducción (`headline-then-captions`): mostrar el `headline` abajo al inicio y luego reemplazarlo por subtítulos en español sincronizados, en la misma zona inferior.
-- No inventar identidad ni ubicación. Si no se puede verificar, usar `Interlocutor desconocido` y omitir el lugar.
+- No inventar identidad ni ubicación. Si no se puede verificar persona ni lugar, no mostrar rótulo superior. Nunca mostrar "Interlocutor desconocido".
 - Márgenes de seguridad (UI de Reels/TikTok/Shorts): respetar zonas seguras para no quedar bajo botones/overlays de la plataforma.
   - Marca (top-left): `left >= 64px`, `top >= 200px` (agrupada junto al bloque superior).
   - Contexto superior (speaker/lugar): `left >= 64px`, `right >= 140px`, `top >= 268px` (justo debajo de la marca).

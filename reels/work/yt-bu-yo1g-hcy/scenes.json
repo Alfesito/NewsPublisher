@@ -1,0 +1,60 @@
+{
+  "slug": "yt-bu-yo1g-hcy",
+  "createdAt": "2026-12-18T00:01:27.193Z",
+  "threshold": 0.3,
+  "count": 13,
+  "changes": [
+    {
+      "id": "scene-001",
+      "time": 13.68
+    },
+    {
+      "id": "scene-002",
+      "time": 19.32
+    },
+    {
+      "id": "scene-003",
+      "time": 28.2
+    },
+    {
+      "id": "scene-004",
+      "time": 31.72
+    },
+    {
+      "id": "scene-005",
+      "time": 35.88
+    },
+    {
+      "id": "scene-006",
+      "time": 40.72
+    },
+    {
+      "id": "scene-007",
+      "time": 45.76
+    },
+    {
+      "id": "scene-008",
+      "time": 49.44
+    },
+    {
+      "id": "scene-009",
+      "time": 54
+    },
+    {
+      "id": "scene-010",
+      "time": 59.28
+    },
+    {
+      "id": "scene-011",
+      "time": 64.96
+    },
+    {
+      "id": "scene-012",
+      "time": 70.36
+    },
+    {
+      "id": "scene-013",
+      "time": 77
+    }
+  ]
+}

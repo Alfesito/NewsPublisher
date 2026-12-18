@@ -1,0 +1,16 @@
+{
+  "slug": "yt-bu-yo1g-hcy",
+  "source": "reels/incoming/yt-bu-yo1g-hcy/source/source.mp4",
+  "analyzedAt": "2026-12-18T00:01:16.340Z",
+  "duration": 94.44,
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "videoCodec": "av1",
+  "audioCodec": "aac",
+  "audioChannels": 2,
+  "sampleRate": 44100,
+  "bitRate": 1107274,
+  "formatName": "mov,mp4,m4a,3gp,3g2,mj2",
+  "transcriptionLanguage": "es"
+}

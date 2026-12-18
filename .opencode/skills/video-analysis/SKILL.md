@@ -33,9 +33,10 @@ Usa esta skill para inspeccionar una fuente, transcribirla y preparar candidatos
 ## Criterios de texto
 
 - Usar `source-metadata.json`, `input.json` y `brief.md` como contexto (título de YouTube, descripción, canal, fecha). Son pistas, no prueba automática.
-- `speaker`: quién habla; si no es identificable con certeza, `desconocido`. Puede sugerirse desde metadatos, pero solo confirmarlo si hay evidencia.
+- `speaker`: quién habla; solo si es identificable con certeza. Si no, dejar vacío (no mostrar rótulo "Interlocutor desconocido").
 - `location`: dónde habla o contexto de lugar; solo si es verificable, si no vacío.
 - `headline`: frase corta que resuma el tramo seleccionado (qué ha pasado o qué piensa/defiende); fiel a la cita. No usar solo las primeras palabras salvo que sean la mejor síntesis.
+- Si la transcripción es incompleta, incoherente o no fiable, **no inventar ni forzar textos**: dejar `headline`/`quote` vacíos o el clip sin textos en pantalla y añadir advertencia para revisión manual.
 
 ## Criterios
 
@@ -44,4 +45,5 @@ Usa esta skill para inspeccionar una fuente, transcribirla y preparar candidatos
 - No unir frases separadas si cambia el sentido.
 - Conservar contexto suficiente.
 - Evitar pausas largas de silencio que rompan el ritmo; usar micro-cortes (rangos) cuando mejore la fluidez.
-- Si el interlocutor no es identificable con certeza, marcarlo como `desconocido` y añadir advertencia.
+- Si el interlocutor no es identificable con certeza, dejar `speaker` vacío y añadir advertencia (no mostrar rótulo superior desconocido).
+- Marcar como prescindibles (no seleccionar/no exportar) los segmentos cortos o sin sustancia, especulativos, confusos/garbled, procedimentales/de bajo impacto o redundantes; quedarse solo con los más importantes y conservar la versión más clara cuando haya repetición.

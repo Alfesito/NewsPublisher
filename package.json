@@ -6,5 +6,8 @@
     "test": "node --test",
     "reel": "node scripts/reel.mjs",
     "doctor": "node scripts/reel.mjs doctor"
+  },
+  "dependencies": {
+    "googleapis": "^191.0.0"
   }
 }
