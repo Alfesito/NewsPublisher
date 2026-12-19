@@ -549,7 +549,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         cue.duration = round2(cue.end - cue.start);
         if (cue.duration < 0.15) continue;
         const id = `caption-${s.index}-${i + 1}`;
-        blocks.push(`      <div id="${id}" class="clip caption-cue" data-start="${cue.start}" data-duration="${cue.duration}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
+        blocks.push(`      <div id="${id}" class="clip caption-cue" data-start="${cue.start}" data-duration="${cue.duration}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:56px;right:140px;bottom:340px;z-index:30;pointer-events:none;">
         <div class="caption-inner"><span class="caption-text">${escapeHtml(cue.text)}</span></div>
       </div>`);
       }
@@ -653,8 +653,8 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = nul
         #root { position:absolute; inset:0; width:${TARGET.width}px; height:${TARGET.height}px; overflow:hidden; pointer-events:none; }
         .gradient-top { position:absolute; left:0; right:0; top:0; height:420px; background: linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0) 100%); }
         .gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:760px; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.68) 100%); }
-        .top { position:absolute; left:64px; right:140px; top:130px; }
-        .bottom { position:absolute; left:64px; right:140px; bottom:360px; }
+        .top { position:absolute; left:56px; right:140px; top:140px; }
+        .bottom { position:absolute; left:56px; right:140px; bottom:340px; }
         .inner { display:flex; flex-direction:column; gap:14px; }
         .speaker {
           align-self:flex-start;
