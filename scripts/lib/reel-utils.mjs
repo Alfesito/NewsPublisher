@@ -105,6 +105,20 @@ export function secondsToClock(s) {
   return `${m}:${sec}`;
 }
 
+export function detectLanguageFromText(text) {
+  const t = String(text || "").toLowerCase();
+  if (!t.trim()) return "unknown";
+  const esHints = (t.match(/\b(el|la|los|las|que|de|en|y|un|una|por|con|para|no|se|su|del|al|es|ha|son|más|pero|como|también|gobierno|porque|desde|cuando|está|han|muy|sin|sobre|este|esta|hay|sus|entre|ser|fue)\b/g) || []).length;
+  const enHints = (t.match(/\b(the|and|for|that|with|this|from|have|has|was|are|not|you|your|our|they|their|will|would|about|into|there|been|thank|president|speaker|house|minutes|objection)\b/g) || []).length;
+  const esChars = (t.match(/[áéíóúñ¿¡]/g) || []).length;
+  const scoreEs = esHints * 2 + esChars * 3;
+  const scoreEn = enHints * 2;
+  if (scoreEs === 0 && scoreEn === 0) return "unknown";
+  if (scoreEs >= scoreEn + 3) return "es";
+  if (scoreEn >= scoreEs + 3) return "en";
+  return "unknown";
+}
+
 export function normalizeTranscript(raw) {
   // Accept HyperFrames word-level array [{text,start,end}] or {segments:[{start,end,text}]}
   if (Array.isArray(raw)) {
@@ -164,13 +178,21 @@ export function transcriptToSegments(words, { maxSeconds = 20, gap = 0.8 } = {})
   return segments.filter((s) => s.end > s.start && s.text);
 }
 
-export function buildCaptionCues(words, { maxSeconds = 4, maxChars = 84, gap = 0.7 } = {}) {
+export function buildCaptionCues(words, { maxSeconds = 2.4, maxChars = 56, gap = 0.45, maxWords = 7 } = {}) {
   if (!words.length) return [];
   const cues = [];
-  let current = { start: words[0].start, end: words[0].end, texts: [words[0].text] };
+  let current = { start: words[0].start, end: words[0].end, texts: [words[0].text], words: [{ text: String(words[0].text), start: Number(words[0].start) || 0, end: Number(words[0].end) || 0 }] };
   const flush = () => {
     const text = current.texts.join(" ").replace(/\s+/g, " ").trim();
-    if (text && current.end > current.start) cues.push({ start: round2(current.start), end: round2(current.end), sourceText: text, text });
+    if (text && current.end > current.start) {
+      cues.push({
+        start: round2(current.start),
+        end: round2(current.end),
+        sourceText: text,
+        text,
+        words: current.words.map((w) => ({ ...w, start: round2(w.start), end: round2(w.end) })),
+      });
+    }
   };
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
@@ -178,14 +200,16 @@ export function buildCaptionCues(words, { maxSeconds = 4, maxChars = 84, gap = 0
     const pause = w.start - current.end;
     const duration = w.end - current.start;
     const endsSentence = /[.!?;:]$/.test(String(current.texts[current.texts.length - 1] || "").trim());
-    const shouldBreak = pause > gap || duration >= maxSeconds || nextText.length > maxChars || (endsSentence && duration >= 1.5);
+    const wordCount = current.texts.length + 1;
+    const shouldBreak = pause > gap || duration >= maxSeconds || nextText.length > maxChars || wordCount > maxWords || (endsSentence && duration >= 0.8);
     if (shouldBreak) {
       flush();
-      current = { start: w.start, end: w.end, texts: [w.text] };
+      current = { start: w.start, end: w.end, texts: [w.text], words: [{ text: String(w.text), start: Number(w.start) || 0, end: Number(w.end) || 0 }] };
       continue;
     }
     current.end = w.end;
     current.texts.push(w.text);
+    current.words.push({ text: String(w.text), start: Number(w.start) || 0, end: Number(w.end) || 0 });
   }
   flush();
   return cues;
@@ -199,18 +223,40 @@ export function normalizeCaptions(raw) {
     language: raw.language || "es",
     sourceLanguage: raw.sourceLanguage || raw.from || null,
     mode: raw.mode || "captions-only",
+    style: raw.style || "viral-reveal",
     headlineSeconds: typeof raw.headlineSeconds === "number" ? raw.headlineSeconds : 3,
     needsReview: Boolean(raw.needsReview),
     items: items
       .filter((it) => it && typeof it.text === "string")
-      .map((it) => ({
-        start: Number(it.start) || 0,
-        end: Number(it.end) || 0,
-        text: String(it.text).trim(),
-        ...(it.sourceText ? { sourceText: String(it.sourceText).trim() } : {}),
-      }))
+      .map((it) => {
+        const words = Array.isArray(it.words)
+          ? it.words
+              .filter((w) => w && typeof w.text === "string")
+              .map((w) => ({ text: String(w.text).trim(), start: Number(w.start) || 0, end: Number(w.end) || 0 }))
+              .filter((w) => w.text)
+          : undefined;
+        return {
+          start: Number(it.start) || 0,
+          end: Number(it.end) || 0,
+          text: String(it.text).trim(),
+          ...(it.sourceText ? { sourceText: String(it.sourceText).trim() } : {}),
+          ...(words && words.length ? { words } : {}),
+        };
+      })
       .filter((it) => it.text && it.end > it.start),
   };
+}
+
+function synthWordsForCue(text, start, end) {
+  const parts = String(text || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return [];
+  const total = Math.max(0.2, end - start);
+  const step = total / parts.length;
+  return parts.map((textPart, i) => ({
+    text: textPart,
+    start: round2(start + (i * step)),
+    end: round2(i === parts.length - 1 ? end : start + ((i + 1) * step)),
+  }));
 }
 
 export function captionsForClip(captions, clip, timelineStart) {
@@ -220,12 +266,40 @@ export function captionsForClip(captions, clip, timelineStart) {
     const start = Math.max(item.start, clip.start);
     const end = Math.min(item.end, clip.end);
     if (end - start < 0.15) continue;
+    const cueStart = round2(timelineStart + (start - clip.start));
+    const cueEnd = round2(timelineStart + (end - clip.start));
+    const cueDuration = round2(end - start);
+
+    // Palabras: si hay timings y el texto coincide con el original, usarlos.
+    // Si es traducción (text != sourceText) o no hay timings, repartir proporcionalmente sobre el texto mostrado.
+    const hasWords = Array.isArray(item.words) && item.words.length > 0;
+    const isTranslation = Boolean(item.sourceText && item.sourceText.trim() && item.sourceText.trim() !== item.text.trim());
+    let words;
+    if (hasWords && !isTranslation) {
+      words = item.words
+        .map((w) => {
+          const ws = Math.max(w.start, clip.start);
+          const we = Math.min(w.end, clip.end);
+          if (we - ws < 0.03) return null;
+          return {
+            text: w.text,
+            start: round2(timelineStart + (ws - clip.start)),
+            end: round2(timelineStart + (we - clip.start)),
+          };
+        })
+        .filter(Boolean);
+      if (!words.length) words = synthWordsForCue(item.text, cueStart, cueEnd);
+    } else {
+      words = synthWordsForCue(item.text, cueStart, cueEnd);
+    }
+
     out.push({
-      start: round2(timelineStart + (start - clip.start)),
-      end: round2(timelineStart + (end - clip.start)),
-      duration: round2(end - start),
+      start: cueStart,
+      end: cueEnd,
+      duration: cueDuration,
       text: item.text,
       sourceText: item.sourceText || "",
+      words,
     });
   }
   return out;
@@ -536,8 +610,9 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     .join("\n");
 
   const videoClips = segments
-    .map(
-      (s) => `      <video
+    .map((s, idx) => {
+      const anim = idx % 2 === 0 ? "punchIn" : "punchOut";
+      return `      <video
         id="video-${s.index}"
         class="clip"
         data-start="${s.timelineStart}"
@@ -548,9 +623,9 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         playsinline
         preload="auto"
         src="${escapeHtml(sourceRelPath)}"
-        style="position:absolute;left:0;top:0;width:${TARGET.width}px;height:${TARGET.height}px;object-fit:cover;z-index:${s.index};"
-      ></video>`,
-    )
+        style="position:absolute;left:0;top:0;width:${TARGET.width}px;height:${TARGET.height}px;object-fit:cover;z-index:${s.index};transform-origin:center center;animation:${anim} ${Math.max(s.duration, 0.5)}s linear forwards;"
+      ></video>`;
+    })
     .join("\n");
 
   let captionClips = "";
@@ -560,16 +635,43 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
       const cueSource = { start: s.sourceStart, end: s.sourceEnd };
       const cues = captionsForClip(captionConfig, cueSource, s.timelineStart);
       const minStart = s.timelineStart;
+      const maxEnd = round2(s.timelineStart + s.duration);
       for (let i = 0; i < cues.length; i++) {
         const cue = { ...cues[i] };
         if (cue.end <= minStart) continue;
         if (cue.start < minStart) cue.start = minStart;
+        if (cue.end > maxEnd) cue.end = maxEnd;
         cue.duration = round2(cue.end - cue.start);
-        if (cue.duration < 0.15) continue;
-        const id = `caption-${s.index}-${i + 1}`;
-        blocks.push(`      <div id="${id}" class="clip caption-cue" data-start="${cue.start}" data-duration="${cue.duration}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:56px;right:140px;bottom:340px;z-index:30;pointer-events:none;">
-        <div class="caption-inner"><span class="caption-text">${escapeHtml(cue.text)}</span></div>
+        if (cue.duration < 0.12) continue;
+        const cueId = `caption-${s.index}-${i + 1}`;
+        const words = Array.isArray(cue.words) && cue.words.length ? cue.words : synthWordsForCue(cue.text, cue.start, cue.end);
+        const nextCueStart = cues[i + 1] ? Math.max(cue.start, Number(cues[i + 1].start) || cue.end) : maxEnd;
+        const lastHoldEnd = Math.min(maxEnd, nextCueStart - 0.04, Math.max(cue.end, cue.end + 0.45));
+
+        // Reveal palabra por palabra: un clip por paso, acumulando palabras.
+        for (let wi = 0; wi < words.length; wi++) {
+          const w = words[wi];
+          const stepStart = Math.max(cue.start, Number(w.start) || cue.start);
+          const next = words[wi + 1];
+          let stepEnd = next
+            ? Math.max(stepStart + 0.12, Number(next.start) || Number(w.end) || stepStart + 0.25)
+            : Math.max(cue.end, lastHoldEnd);
+          if (wi === words.length - 1) stepEnd = Math.max(stepEnd, lastHoldEnd, cue.end);
+          const hardEnd = next ? Math.min(cue.end, maxEnd) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - 0.04));
+          stepEnd = Math.min(stepEnd, hardEnd);
+          if (stepEnd <= stepStart) stepEnd = Math.min(hardEnd, Math.max(stepStart + 0.12, cue.end));
+          const stepDur = round2(stepEnd - stepStart);
+          if (stepDur < 0.08) continue;
+
+          const renderedWords = words.map((ww, idx) => {
+            const cls = idx < wi ? "word shown" : idx === wi ? "word active" : "word pending";
+            return `<span class="${cls}">${escapeHtml(ww.text)}</span>`;
+          }).join(" ");
+
+          blocks.push(`      <div id="${cueId}-w${wi + 1}" class="clip caption-cue caption-reveal" data-start="${round2(stepStart)}" data-duration="${stepDur}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
+        <div class="caption-inner"><p class="caption-text">${renderedWords}</p></div>
       </div>`);
+        }
       }
     }
     captionClips = blocks.join("\n");
@@ -588,7 +690,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     <title>${escapeHtml(projectName)}</title>
     <style>
       html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-      #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: Inter, Arial, sans-serif; }
+      #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: "Inter", "Arial Black", "Helvetica Neue", Arial, sans-serif; }
       .brand {
         position: absolute; left: 64px; top: 210px; z-index: 100;
         background: #d71920; color: #fff; padding: 10px 16px;
@@ -599,21 +701,49 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         background: rgba(0,0,0,0.55); color: #fff; padding: 8px 12px;
         font-size: 28px; font-weight: 600;
       }
-      .caption-cue { display:flex; align-items:flex-end; }
+      .caption-cue { display:flex; align-items:flex-end; justify-content:center; }
       .caption-inner {
-        background: rgba(0,0,0,0.82);
-        padding: 18px 22px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+        background: rgba(0,0,0,0.72);
+        padding: 16px 20px;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.35);
         max-width: 100%;
+        border-radius: 6px;
+        text-align: center;
+        margin: 0 auto;
       }
       .caption-text {
+        margin: 0;
         color: #fff;
-        font-size: 40px;
-        line-height: 1.2;
-        font-weight: 700;
-        letter-spacing: 0.01em;
+        font-size: 58px;
+        line-height: 1.08;
+        font-weight: 900;
+        letter-spacing: -0.01em;
         -webkit-font-smoothing: antialiased;
-        text-wrap: pretty;
+        text-wrap: balance;
+        text-shadow: 0 2px 10px rgba(0,0,0,0.55), 0 0 2px rgba(0,0,0,0.9);
+        text-align: center;
+      }
+      .word { display: inline-block; padding: 0 0.08em; transition: none; }
+      .word.pending { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(2px); }
+      .word.shown { opacity: 1; transform: translateY(0) scale(1); color: #ffffff; }
+      .word.active {
+        opacity: 1;
+        transform: translateY(-2px) scale(1.04);
+        color: #ffe24a;
+        text-shadow: 0 2px 10px rgba(0,0,0,0.65), 0 0 18px rgba(255,226,74,0.25);
+        animation: wordPop 0.12s ease-out;
+      }
+      @keyframes wordPop {
+        0% { transform: translateY(14px) scale(0.92); opacity: 0.6; filter: blur(1px); }
+        100% { transform: translateY(-2px) scale(1.04); opacity: 1; filter: blur(0); }
+      }
+      @keyframes punchIn {
+        0% { transform: scale(1.0); }
+        100% { transform: scale(1.045); }
+      }
+      @keyframes punchOut {
+        0% { transform: scale(1.045); }
+        100% { transform: scale(1.0); }
       }
       .safe-note { position:absolute; inset:0; pointer-events:none; }
     </style>
@@ -726,10 +856,10 @@ function subtractInterval(window, cut) {
 }
 
 export function computeTightRanges(window, words, silences, opts = {}) {
-  const minGap = Number.isFinite(opts.minGap) ? opts.minGap : 0.45;
-  const minSilence = Number.isFinite(opts.minSilence) ? opts.minSilence : 0.7;
-  const pad = Number.isFinite(opts.pad) ? opts.pad : 0.12;
-  const minRange = Number.isFinite(opts.minRange) ? opts.minRange : 0.6;
+  const minGap = Number.isFinite(opts.minGap) ? opts.minGap : 0.30;
+  const minSilence = Number.isFinite(opts.minSilence) ? opts.minSilence : 0.45;
+  const pad = Number.isFinite(opts.pad) ? opts.pad : 0.08;
+  const minRange = Number.isFinite(opts.minRange) ? opts.minRange : 0.45;
 
   const start = Number(window.start);
   const end = Number(window.end);
@@ -842,9 +972,10 @@ export function tightenEdl(edl, words, silences, opts = {}) {
         removedSeconds: removed,
         rangeCount: merged.length,
         options: {
-          minGap: Number.isFinite(opts.minGap) ? opts.minGap : 0.45,
-          minSilence: Number.isFinite(opts.minSilence) ? opts.minSilence : 0.7,
-          pad: Number.isFinite(opts.pad) ? opts.pad : 0.12,
+          minGap: Number.isFinite(opts.minGap) ? opts.minGap : 0.30,
+          minSilence: Number.isFinite(opts.minSilence) ? opts.minSilence : 0.45,
+          pad: Number.isFinite(opts.pad) ? opts.pad : 0.08,
+          minRange: Number.isFinite(opts.minRange) ? opts.minRange : 0.45,
         },
       },
     };

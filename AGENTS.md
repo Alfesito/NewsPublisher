@@ -74,6 +74,7 @@ node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPL
 - Formato de textos:
   - **Sin rótulo de título de noticia** (no mostrar headline/titular en pantalla).
   - **Subtítulos siempre activos en español** con lo que se dice en el vídeo (generados desde la transcripción). Mantener solo la marca `EL PANORAMAX` + subtítulos.
+  - Estilo por defecto (código): **reveal palabra por palabra**, centrado, tipografía grande/alto contraste (viral legible), micro-zoom sutil del plano y cero aire muerto (tighten automático).
   - **Vídeo no español**: traducir los subtítulos al español (revisar antes de exportar) manteniendo sentido y fidelidad; no publicar sin revisión de traducción.
   - No inventar texto. Si no hay transcripción/texto fiable, no forzar subtítulos inventados; marcar revisión manual.
 - Duración: objetivo preferente **60 s**, máximo **120 s** (margen flexible). Priorizar 1 minuto; usar hasta 2 minutos solo si hay contenido importante.

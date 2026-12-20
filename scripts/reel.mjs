@@ -14,6 +14,7 @@ import {
   buildSceneHtml,
   captionsForClip,
   clipDuration,
+  detectLanguageFromText,
   durationWarnings,
   ensureDir,
   exists,
@@ -58,12 +59,12 @@ function usage() {
   node scripts/reel.mjs doctor
   node scripts/reel.mjs ingest --slug <slug> --url <youtube-url> [--brief texto] [--force]
   node scripts/reel.mjs ingest --slug <slug> --file <ruta-video> [--brief texto] [--force]
-  node scripts/reel.mjs analyze --slug <slug> [--language es|auto|en|...] [--force]
+  node scripts/reel.mjs analyze --slug <slug> [--language es|auto|en|...] [--model medium|large-v3|small|...] [--force]
   node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode captions-only] [--headline-seconds 3] [--force]
-  node scripts/reel.mjs select --slug <slug> [--force] [--tighten]
-  node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.45] [--min-silence 0.7] [--pad 0.12] [--all] [--dry-run] [--force]
-  node scripts/reel.mjs compose --slug <slug> [--force]
-  node scripts/reel.mjs split --slug <slug> [--min-seconds 8] [--max-seconds 120] [--scene-threshold 0.30] [--force] [--compose] [--export --approve "APROBAR VIDEO"]
+  node scripts/reel.mjs select --slug <slug> [--force] [--tighten] [--no-tighten]
+  node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.30] [--min-silence 0.45] [--pad 0.08] [--all] [--dry-run] [--force]
+  node scripts/reel.mjs compose --slug <slug> [--force] [--no-tighten]
+  node scripts/reel.mjs split --slug <slug> [--min-seconds 30] [--max-seconds 120] [--scene-threshold 0.30] [--force] [--compose] [--export --approve "APROBAR VIDEO"]
   node scripts/reel.mjs merge --slug <slug> [--parts slug-a,slug-b,...] [--out nombre] [--force]
   node scripts/reel.mjs preview --slug <slug>
   node scripts/reel.mjs export --slug <slug> --approve "APROBAR VIDEO" [--all]
@@ -251,7 +252,7 @@ function doctor() {
 
   console.log("\nNotas:");
   console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
-  console.log("- La transcripción usa `npx hyperframes transcribe --model small --language es`; el primer uso puede descargar whisper-cpp/modelo.");
+  console.log("- La transcripción usa `npx hyperframes transcribe --model medium --language es` por defecto (o `--model ...`); el primer uso puede descargar whisper-cpp/modelo.");
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
   console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
   console.log("- Upload a Facebook: requiere Página + token de acceso en secrets/facebook/page.json y aprobación explícita \"APROBAR UPLOAD\". Por defecto sube como DRAFT.");
@@ -537,10 +538,11 @@ function cmdAnalyze(args) {
 
   // Transcript via HyperFrames (preferred). Do not overwrite unless force.
   if (!exists(p.transcriptJson) || force) {
-    console.log(`Transcribiendo con HyperFrames/Whisper (${language})...`);
+    const model = String(args.model || "medium");
+    console.log(`Transcribiendo con HyperFrames/Whisper (model=${model}, language=${language})...`);
     const transcribeArgs = [
       "transcribe", p.sourceMp4,
-      "--model", "small",
+      "--model", model,
       "--language", language,
       "--json",
     ];
@@ -551,7 +553,7 @@ function cmdAnalyze(args) {
         error: "Transcripción no disponible",
         detail: msg,
         createdAt: nowIso(),
-        hint: `Ejecuta manualmente: npx hyperframes transcribe <source.mp4> --model small --language ${language} --out reels/work/<slug>/transcript.json`,
+        hint: `Ejecuta manualmente: npx hyperframes transcribe <source.mp4> --model ${model} --language ${language} --out reels/work/<slug>/transcript.json`,
       });
       console.warn("No se pudo transcribir automáticamente. Se dejó transcript.json con el error.");
     } else {
@@ -603,8 +605,8 @@ function parseFps(rate) {
   return round2(a / b);
 }
 
-function detectSilences(file) {
-  const res = run("ffmpeg", ["-v", "info", "-i", file, "-af", "silencedetect=noise=-35dB:d=0.4", "-f", "null", "-"], { stdio: "pipe" });
+function detectSilences(file, { noise = "-33dB", minDuration = 0.25 } = {}) {
+  const res = run("ffmpeg", ["-v", "info", "-i", file, "-af", `silencedetect=noise=${noise}:d=${minDuration}`, "-f", "null", "-"], { stdio: "pipe" });
   const text = (res.stderr || "") + (res.stdout || "");
   const silences = [];
   let currentStart = null;
@@ -647,6 +649,52 @@ function detectSceneChanges(file, { threshold = 0.30 } = {}) {
   return merged.map((time, i) => ({ id: `scene-${String(i + 1).padStart(3, "0")}`, time }));
 }
 
+function translateTextsToSpanish(texts, fromLang = "en") {
+  if (!Array.isArray(texts) || texts.length === 0) return null;
+  const src = String(fromLang || "auto").toLowerCase();
+  const from = (src === "auto" || !src) ? "auto" : src;
+  // 1) Ollama local (si hay modelo instalado)
+  try {
+    const models = run("bash", ["-lc", "ollama list 2>/dev/null | awk 'NR>1{print $1; exit}'"]);
+    const model = (models.stdout || "").trim();
+    if (models.status === 0 && model) {
+      const prompt = "Traduce al español fielmente, manteniendo sentido y nombres propios. Devuelve SOLO un JSON array de strings, mismo orden y cantidad. Texto origen (" + from + "):\n" + JSON.stringify(texts);
+      const res = run("ollama", ["run", model, prompt], { stdio: "pipe" });
+      if (res.status === 0) {
+        const out = (res.stdout || "").trim();
+        const m = out.match(/\[[\s\S]*\]/);
+        if (m) {
+          const arr = JSON.parse(m[0]);
+          if (Array.isArray(arr) && arr.length === texts.length && arr.every((x) => typeof x === "string" && x.trim())) return arr.map((x)=>x.trim());
+        }
+      }
+    }
+  } catch {}
+  // 2) Fallback: python urllib + Google translate endpoint (best effort)
+  try {
+    const py = `
+import json, sys, urllib.parse, urllib.request
+from_lang = sys.argv[1]
+texts = json.loads(sys.argv[2])
+out = []
+for t in texts:
+    q = urllib.parse.quote(t)
+    url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl={urllib.parse.quote(from_lang)}&tl=es&dt=t&q={q}"
+    req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    out.append("".join(part[0] for part in (data[0] or []) if part and part[0]))
+print(json.dumps(out, ensure_ascii=False))
+`;
+    const res = run("python3", ["-c", py, from, JSON.stringify(texts)], { stdio: "pipe" });
+    if (res.status === 0) {
+      const arr = JSON.parse((res.stdout || "").trim());
+      if (Array.isArray(arr) && arr.length === texts.length && arr.every((x) => typeof x === "string" && x.trim())) return arr.map((x)=>x.trim());
+    }
+  } catch {}
+  return null;
+}
+
 function cmdCaptions(args) {
   const slug = resolveSlug(args);
   const p = pathsFor(slug);
@@ -662,19 +710,48 @@ function cmdCaptions(args) {
   if (!words.length) throw new Error("La transcripción no contiene palabras.");
 
   const analysis = readJson(p.analysisJson, {});
-  const from = String(args.from || args.language || analysis.transcriptionLanguage || analysis.sourceLanguage || "auto");
-  const sourceIsSpanish = from.toLowerCase() === "es" || from.toLowerCase() === "es-es" || from.toLowerCase().startsWith("es");
+  const fromRaw = String(args.from || args.language || analysis.transcriptionLanguage || analysis.sourceLanguage || "auto");
+  let fromLc = fromRaw.toLowerCase();
+  if (!fromLc || fromLc === "auto") {
+    const sample = words.slice(0, 120).map((w) => w.text).join(" ");
+    const detected = detectLanguageFromText(sample);
+    if (detected && detected !== "unknown") fromLc = detected;
+  }
+  const sourceIsSpanish = fromLc === "es" || fromLc === "es-es" || fromLc.startsWith("es");
+  const sourceIsUnknown = !fromLc || fromLc === "auto";
+  const sourceKnownNonSpanish = !sourceIsUnknown && !sourceIsSpanish;
+  const from = fromLc; // resolved language label
   const mode = String(args.mode || "captions-only");
   const headlineSeconds = args["headline-seconds"] ? Number(args["headline-seconds"]) : 3;
-  const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
+  const cues = buildCaptionCues(words, { maxSeconds: 2.4, maxChars: 56, gap: 0.45, maxWords: 7 });
+  let needsReview = !sourceIsSpanish;
   const items = cues.map((c) => ({
     start: c.start,
     end: c.end,
     sourceText: c.sourceText,
     // Para idioma no español, se deja el texto original como marcador y requiere traducción/revisión.
     text: c.text,
-    needsReview: !sourceIsSpanish,
+    needsReview,
+    ...(Array.isArray(c.words) && c.words.length ? { words: c.words } : {}),
   }));
+
+  let translatedAutomatically = false;
+  if (sourceKnownNonSpanish) {
+    console.log(`Idioma no español detectado (${from}). Traduciendo subtítulos a español...`);
+    const translatedTexts = translateTextsToSpanish(items.map((it) => it.text), from);
+    if (translatedTexts && translatedTexts.length === items.length) {
+      for (let i = 0; i < items.length; i++) {
+        items[i].sourceText = items[i].sourceText || items[i].text;
+        items[i].text = translatedTexts[i];
+        items[i].needsReview = true; // traducción automática: requiere revisión humana
+      }
+      translatedAutomatically = true;
+      needsReview = true;
+      console.log(`Subtítulos traducidos automáticamente a español (${items.length} cues). Revisa fidelidad antes de exportar.`);
+    } else {
+      console.log("No se pudo traducir automáticamente. Se dejan subtítulos originales pendientes de traducción manual.");
+    }
+  }
 
   const captions = {
     version: 1,
@@ -684,11 +761,16 @@ function cmdCaptions(args) {
     sourceLanguage: from,
     language: "es",
     mode,
+    style: "viral-reveal",
     headlineSeconds,
-    needsReview: !sourceIsSpanish,
+    needsReview,
     note: sourceIsSpanish
       ? "Subtítulos automáticos en español (del audio). Revisa cortes y legibilidad. Sin rótulo de título; solo marca + subtítulos."
-      : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Sin rótulos de título/contexto; solo marca + subtítulos en español.",
+      : (translatedAutomatically
+        ? "Traducción automática al español desde audio no español. IMPORTANTE: revisa fidelidad/sentido antes de exportar. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos."
+        : (sourceKnownNonSpanish
+          ? "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Sin rótulos de título/contexto; solo marca + subtítulos en español."
+          : "Idioma de origen no confirmado (auto). Verifica que los subtítulos estén en español fiel al audio; si el audio no es español, tradúcelos y conserva `sourceText`. Marca needsReview=false cuando esté revisado.")),
     items,
   };
   writeJson(p.captionsJson, captions);
@@ -701,17 +783,20 @@ function cmdCaptions(args) {
       language: "es",
       sourceLanguage: from,
       mode,
+      style: "viral-reveal",
       headlineSeconds,
       needsReview: !sourceIsSpanish,
-      items: items.map(({ start, end, text, sourceText }) => ({ start, end, text, sourceText })),
+      items: items.map(({ start, end, text, sourceText, words }) => ({ start, end, text, sourceText, ...(words ? { words } : {}) })),
     };
     writeJson(p.edlJson, edl);
     console.log(`EDL actualizada con subtítulos: ${p.edlJson}`);
   }
 
   console.log(`Subtítulos generados: ${p.captionsJson}`);
-  if (!sourceIsSpanish) {
+  if (sourceKnownNonSpanish) {
     console.log("Aviso: el audio parece no ser español. Revisa y traduce `text` en captions.es.json antes de componer/exportar. Los rótulos de titular/contexto se omitirán (se mantiene la marca).");
+  } else if (sourceIsUnknown) {
+    console.log("Aviso: idioma de origen no confirmado (auto). Verifica que los subtítulos estén en español y fieles al audio antes de exportar.");
   }
 }
 
@@ -773,9 +858,16 @@ function cmdSelect(args) {
   writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null, silences }));
   console.log(`Revisión creada: ${p.reviewMd}`);
 
-  if (args.tighten) {
-    console.log("\nAplicando tighten (micro-cortes de pausas/silencios)...");
-    cmdTighten({ ...args, command: "tighten", force: Boolean(args.force) || Boolean(args.tighten) });
+  const shouldTighten = args.tighten !== false && args["no-tighten"] !== true;
+  if (shouldTighten) {
+    const hasSilences = exists(p.silencesJson);
+    const hasTranscript = exists(p.transcriptJson);
+    if (hasSilences && hasTranscript) {
+      console.log("\nAplicando tighten automático (micro-cortes de pausas/silencios)...");
+      cmdTighten({ ...args, command: "tighten", force: Boolean(args.force) || Boolean(args.tighten) });
+    } else {
+      console.log("\nTighten automático omitido (faltan silences.json o transcript.json).");
+    }
   }
 }
 
@@ -789,10 +881,10 @@ function cmdTighten(args) {
   const dryRun = Boolean(args["dry-run"]);
   const force = Boolean(args.force);
   const selectedOnly = !args.all;
-  const minGap = args["min-gap"] !== undefined ? Number(args["min-gap"]) : 0.45;
-  const minSilence = args["min-silence"] !== undefined ? Number(args["min-silence"]) : 0.7;
-  const pad = args.pad !== undefined ? Number(args.pad) : 0.12;
-  const minRange = args["min-range"] !== undefined ? Number(args["min-range"]) : 0.6;
+  const minGap = args["min-gap"] !== undefined ? Number(args["min-gap"]) : 0.30;
+  const minSilence = args["min-silence"] !== undefined ? Number(args["min-silence"]) : 0.45;
+  const pad = args.pad !== undefined ? Number(args.pad) : 0.08;
+  const minRange = args["min-range"] !== undefined ? Number(args["min-range"]) : 0.45;
   for (const [name, val] of [["min-gap", minGap], ["min-silence", minSilence], ["pad", pad], ["min-range", minRange]]) {
     if (!Number.isFinite(val) || val < 0) throw new Error(`Valor inválido para --${name}: ${args[name]}`);
   }
@@ -859,6 +951,23 @@ function cmdCompose(args) {
     throw new Error(`Ya existe el proyecto HyperFrames: ${p.hfIndex}. Usa --force para regenerarlo.`);
   }
   const edl = readJson(p.edlJson);
+
+  // Cero aire muerto por defecto: aplica tighten si hay datos y aún no se aplicó.
+  if (args["no-tighten"] !== true) {
+    const selectedBefore = (edl.clips || []).filter((c) => c.selected);
+    const tightenAlready = selectedBefore.some((c) => c && c.tighten);
+    const rawTranscript = exists(p.transcriptJson) ? readJson(p.transcriptJson) : null;
+    const wordsForTighten = rawTranscript && !rawTranscript.error ? normalizeTranscript(rawTranscript) : [];
+    const silencesData = exists(p.silencesJson) ? readJson(p.silencesJson, null) : null;
+    const silencesForTighten = Array.isArray(silencesData?.silences) ? silencesData.silences : [];
+    if (!tightenAlready && wordsForTighten.length && silencesForTighten.length) {
+      const tightened = tightenEdl(edl, wordsForTighten, silencesForTighten, { selectedOnly: true, minGap: 0.30, minSilence: 0.45, pad: 0.08, minRange: 0.45 });
+      writeJson(p.edlJson, tightened);
+      Object.assign(edl, tightened);
+      console.log("Tighten automático aplicado (cero aire muerto).");
+    }
+  }
+
   const errors = validateEdl(edl);
   if (errors.length) {
     throw new Error(`EDL inválida:\n- ${errors.join("\n- ")}`);
@@ -888,26 +997,58 @@ function cmdCompose(args) {
   if (!captions && exists(p.transcriptJson)) {
     try {
       const analysis = readJson(p.analysisJson, {});
-      const lang = String(analysis.transcriptionLanguage || analysis.sourceLanguage || "es").toLowerCase();
-      const isSpanish = !lang || lang === "auto" || lang === "es" || lang === "es-es" || lang.startsWith("es");
+      let lang = String(analysis.transcriptionLanguage || analysis.sourceLanguage || "auto").toLowerCase();
       const raw = readJson(p.transcriptJson);
       if (raw && !raw.error) {
         const words = normalizeTranscript(raw);
         if (words.length) {
-          const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
-          const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview: !isSpanish }));
-          captions = { enabled: true, language: "es", sourceLanguage: lang || "es", mode: "captions-only", headlineSeconds: 3, needsReview: !isSpanish, items };
+          if (!lang || lang === "auto") {
+            const sample = words.slice(0, 120).map((w) => w.text).join(" ");
+            const detected = detectLanguageFromText(sample);
+            if (detected && detected !== "unknown") lang = detected;
+          }
+          const isSpanish = lang === "es" || lang === "es-es" || lang.startsWith("es");
+          const isUnknown = !lang || lang === "auto";
+          const knownNonSpanish = !isUnknown && !isSpanish;
+          const needsReview = !isSpanish;
+          const cues = buildCaptionCues(words, { maxSeconds: 2.4, maxChars: 56, gap: 0.45, maxWords: 7 });
+          const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview, ...(Array.isArray(c.words) && c.words.length ? { words: c.words } : {}) }));
+          let translatedAutomatically = false;
+          if (knownNonSpanish) {
+            console.log(`Idioma no español detectado (${lang}). Traduciendo subtítulos a español...`);
+            const translatedTexts = translateTextsToSpanish(items.map((it) => it.text), lang);
+            if (translatedTexts && translatedTexts.length === items.length) {
+              for (let i = 0; i < items.length; i++) {
+                items[i].sourceText = items[i].sourceText || items[i].text;
+                items[i].text = translatedTexts[i];
+                items[i].needsReview = true;
+              }
+              translatedAutomatically = true;
+            } else {
+              console.log("No se pudo traducir automáticamente. Se dejan subtítulos originales pendientes de traducción manual.");
+            }
+          }
+          const finalNeedsReview = translatedAutomatically ? true : needsReview;
+          captions = { enabled: true, language: "es", sourceLanguage: lang || "es", mode: "captions-only", style: "viral-reveal", headlineSeconds: 3, needsReview: finalNeedsReview, items };
           writeJson(p.captionsJson, {
             version: 1, slug, createdAt: nowIso(), source: path.relative(ROOT, p.sourceMp4),
-            sourceLanguage: lang || "es", language: "es", mode: "captions-only", headlineSeconds: 3, needsReview: !isSpanish,
+            sourceLanguage: lang || "es", language: "es", mode: "captions-only", style: "viral-reveal", headlineSeconds: 3, needsReview: finalNeedsReview,
             note: isSpanish
-              ? "Subtítulos automáticos en español (del audio). Revisa cortes/legibilidad si hace falta."
-              : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos.",
+              ? "Subtítulos automáticos en español (del audio). Revisa cortes/legibilidad. Sin rótulo de título; solo marca + subtítulos."
+              : (translatedAutomatically
+                ? "Traducción automática al español desde audio no español. IMPORTANTE: revisa fidelidad/sentido antes de exportar. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos."
+                : (knownNonSpanish
+                  ? "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos."
+                  : "Idioma de origen no confirmado (auto). Verifica que los subtítulos estén en español fiel al audio; si el audio no es español, tradúcelos y conserva `sourceText`. Marca needsReview=false cuando esté revisado.")),
             items,
           });
           console.log(isSpanish
             ? `Subtítulos ES generados automáticamente desde transcripción (${p.captionsJson}).`
-            : `Subtítulos generados automáticamente (${lang}, requiere traducción a español). Revisa/traduce en ${p.captionsJson}.`);
+            : (translatedAutomatically
+              ? `Subtítulos traducidos automáticamente (${lang} -> es). Revisa fidelidad en ${p.captionsJson}.`
+              : (knownNonSpanish
+                ? `Subtítulos generados automáticamente (${lang}, requiere traducción a español). Revisa/traduce en ${p.captionsJson}.`
+                : `Subtítulos generados automáticamente (idioma auto/no confirmado). Verifica idioma y fidelidad en ${p.captionsJson}.`)));
         }
       }
     } catch (e) {
@@ -1119,7 +1260,7 @@ function cmdSplit(args) {
   const composeAlso = Boolean(args.export) || args.compose === true;
   const doExport = Boolean(args.export);
   const approve = String(args.approve || "");
-  const minSeconds = args["min-seconds"] !== undefined ? Number(args["min-seconds"]) : 8;
+  const minSeconds = args["min-seconds"] !== undefined ? Number(args["min-seconds"]) : 30;
   const maxSeconds = args["max-seconds"] !== undefined ? Number(args["max-seconds"]) : Number(TARGET.maxDuration || 120);
   const sceneThreshold = args["scene-threshold"] !== undefined ? Number(args["scene-threshold"]) : 0.30;
   for (const [name, val] of [["min-seconds", minSeconds], ["max-seconds", maxSeconds], ["scene-threshold", sceneThreshold]]) {
