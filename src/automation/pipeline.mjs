@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "./logger.mjs";
 import { acquireLock, createQueueStore, createStateStore } from "./state.mjs";
-import { buildNewsIndex, loadNews, loadTitleGateTags, matchTagsInText, normalizeText } from "./news-tags.mjs";
+import { buildNewsIndex, loadNews, loadTitleGateTags, matchTagsInText } from "./news-tags.mjs";
 import { fetchVideoDetails, isWithinLastHours, listChannelVideos, normalizeEntry, parseYyyymmdd } from "./youtube-discovery.mjs";
 import { rankNewsForVideo } from "./relevance.mjs";
 import { enqueueVideo, markQueueItem, nextQueued, queueSummary } from "./queue.mjs";
@@ -16,6 +16,24 @@ function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true }); }
 function readJson(file, fallback = null) { return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback; }
 function writeJson(file, value) { ensureDir(path.dirname(file)); fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n", "utf8"); }
 function nowIso() { return new Date().toISOString(); }
+
+function cleanupSlugArtifacts(slug, log = null) {
+  const safe = String(slug || "").trim();
+  if (!safe || safe.includes("/") || safe.includes("\\") || safe === "." || safe === "..") return [];
+  const roots = ["incoming", "work", "published"].map((d) => path.join(ROOT, "reels", d));
+  const removed = [];
+  for (const root of roots) {
+    const dir = path.join(root, safe);
+    const rel = path.relative(root, dir);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    }
+  }
+  if (removed.length && log) log.info("Carpetas limpiadas por descarte", { slug: safe, removed });
+  return removed;
+}
 
 function slugify(input) {
   return String(input || "")
@@ -54,12 +72,13 @@ export function loadConfig(configPath) {
   const channels = Array.isArray(cfg.channels) ? cfg.channels : [];
   const maxAgeHours = cfg.maxAgeHours === undefined ? 24 : Number(cfg.maxAgeHours);
   const maxDurationSeconds = cfg.maxDurationSeconds === undefined ? 300 : Number(cfg.maxDurationSeconds);
+  const rawMinRelevanceScore = Number(cfg.minRelevanceScore);
   return {
     version: cfg.version || 1,
     newsSourceUrl: cfg.newsSourceUrl || "https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json",
     titleTagsSourceUrl: cfg.titleTagsSourceUrl || "https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json",
     maxVideosPerChannel: Number(cfg.maxVideosPerChannel || 10),
-    minRelevanceScore: Number(cfg.minRelevanceScore || 3),
+    minRelevanceScore: Number.isFinite(rawMinRelevanceScore) ? Math.max(3, rawMinRelevanceScore) : 3,
     maxAgeHours: Number.isFinite(maxAgeHours) && maxAgeHours > 0 ? maxAgeHours : 24,
     maxDurationSeconds: Number.isFinite(maxDurationSeconds) && maxDurationSeconds > 0 ? maxDurationSeconds : 300,
     autoCompose: cfg.autoCompose !== false,
@@ -250,7 +269,7 @@ export async function discoverAndQueue(opts) {
   const newsIndex = buildNewsIndex(newsItems);
   log.info("Noticias cargadas", { count: newsItems.length, tags: newsIndex.reduce((a, n) => a + n.tagNorms.length, 0) });
 
-  log.info("Cargando tags de filtro título (top30)", { url: cfg.titleTagsSourceUrl, file: titleTagsFile || null });
+  log.info("Cargando tags de filtro título/descripción (top30)", { url: cfg.titleTagsSourceUrl, file: titleTagsFile || null });
   const titleGateTags = await loadTitleGateTags({ url: cfg.titleTagsSourceUrl, file: titleTagsFile || undefined });
   log.info("Tags de filtro cargados", { count: titleGateTags.length });
 
@@ -281,17 +300,38 @@ export async function discoverAndQueue(opts) {
         continue;
       }
 
-      const titleText = String(video.title || "").trim();
-      const titleTagHits = titleText ? matchTagsInText(titleText, titleGateTags) : [];
-      const gateMatchedTags = [...new Set(titleTagHits)];
-      const gateMatchSource = titleTagHits.length ? ["title"] : [];
       let videoMeta = video;
       let detailsFetched = false;
 
+      const titleText = String(videoMeta.title || "").trim();
+      const titleTagHits = titleText ? matchTagsInText(titleText, titleGateTags) : [];
+      let descTagHits = [];
+      if (videoMeta.description) {
+        descTagHits = matchTagsInText(String(videoMeta.description), titleGateTags);
+      }
+
+      let gateMatchedTags = [...new Set([...titleTagHits, ...descTagHits])];
+      let gateMatchSource = [titleTagHits.length ? "title" : null, descTagHits.length ? "description" : null].filter(Boolean);
+
+      // Si no hay match y no teníamos descripción, obtener detalles para precheck por descripción.
+      if (gateMatchedTags.length === 0 && !videoMeta.description) {
+        try {
+          const details = fetchVideoDetails({ videoUrl: video.url });
+          const enriched = normalizeEntry(details, channel.url);
+          videoMeta = { ...videoMeta, ...enriched, title: enriched.title || videoMeta.title, description: enriched.description || videoMeta.description };
+          detailsFetched = true;
+          descTagHits = videoMeta.description ? matchTagsInText(String(videoMeta.description), titleGateTags) : [];
+          gateMatchedTags = [...new Set([...titleTagHits, ...descTagHits])];
+          gateMatchSource = [titleTagHits.length ? "title" : null, descTagHits.length ? "description" : null].filter(Boolean);
+        } catch (err) {
+          log.warn("No se pudo obtener detalles para precheck de tags; se continúa con lo disponible", { videoId: video.videoId, url: video.url, error: err.message });
+        }
+      }
+
       if (gateMatchedTags.length === 0) {
-        state.videos[video.videoId] = {
-          videoId: video.videoId,
-          url: video.url,
+        state.videos[videoMeta.videoId] = {
+          videoId: videoMeta.videoId,
+          url: videoMeta.url,
           title: videoMeta.title || video.title,
           channel: channel.name,
           channelUrl: channel.url,
@@ -299,10 +339,10 @@ export async function discoverAndQueue(opts) {
           publishedAtPrecision: videoMeta.publishedAtPrecision || "unknown",
           seenAt: nowIso(),
           status: "ignored",
-          reason: "sin-tag-top30-en-titulo",
-          titleTagGate: { matched: [], source: cfg.titleTagsSourceUrl, checked: ["title"] },
+          reason: "sin-tag-top30-en-titulo-o-descripcion",
+          titleTagGate: { matched: [], source: cfg.titleTagsSourceUrl, checked: ["title", "description"] },
         };
-        log.info("Vídeo ignorado (sin tag top30 en título)", { videoId: video.videoId, title: videoMeta.title || video.title });
+        log.info("Vídeo ignorado (sin tag top30 en título/descripción)", { videoId: videoMeta.videoId, title: videoMeta.title || video.title });
         continue;
       }
 
@@ -340,7 +380,7 @@ export async function discoverAndQueue(opts) {
         publishedAt: videoMeta.publishedAt,
         publishedAtPrecision: videoMeta.publishedAtPrecision || "unknown",
         seenAt: nowIso(),
-        titleTagHits: Array.isArray(gateMatchedTags) ? gateMatchedTags : [],
+        titleTagHits: gateMatchedTags,
         titleTagMatchSource: gateMatchSource,
       };
 
@@ -730,10 +770,11 @@ export async function processQueue(opts) {
       const rematch = rankNewsForVideo(video, newsIndex, { minScore: cfg.minRelevanceScore, transcriptText });
       const finalMatch = rematch.best && rematch.best.news.id === news.id ? rematch.best : rematch.best || { score: item.score, matchedTags: (item.matchedTags || []).map((t) => ({ tag: t })) };
       if (rematch.best && rematch.best.news.id !== news.id && rematch.best.score > (item.score || 0) + 2) {
+        cleanupSlugArtifacts(item.slug, log);
         markQueueItem(queue, item.videoId, { status: "needs_review", error: `La transcripción sugiere otra noticia: ${rematch.best.tema}` });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
         queueStore.save(queue); stateStore.save(state);
-        log.warn("Vídeo requiere revisión tras transcripción", { slug: item.slug, suggested: rematch.best.tema });
+        log.warn("Vídeo requiere revisión tras transcripción (carpetas limpiadas)", { slug: item.slug, suggested: rematch.best.tema });
         results.push({ slug: item.slug, status: "needs_review" });
         processed++;
         continue;

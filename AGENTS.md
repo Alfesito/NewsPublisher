@@ -17,7 +17,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 ## Flujo
 
 1. **Ingesta**: archivo local, URL de YouTube manual, o URL detectada por el trigger automático desde canales configurados (`yt-dlp`).
-2. **Análisis**: `ffprobe` + `ffmpeg` + transcripción con Whisper (`--language es|auto|...`).
+2. **Análisis**: `ffprobe` + `ffmpeg` + transcripción con Whisper (por defecto `--language auto`; no forzar `es` salvo confirmar que el audio es español).
 3. **Subtítulos (opcional)**: si el audio no está en español, generar `captions.es.json`, traducir/revisar y activar en la EDL.
 4. **Selección / split**: propuesta editorial con timestamps, título, interlocutor y advertencias. Si hay cambios de plano, `split` genera segmentos automáticamente.
 5. **Curación editorial**: revisar segmentos/candidatos y quedarse solo con los más importantes; marcar prescindibles como no seleccionados y no exportarlos.
@@ -30,7 +30,9 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 
 - Configuración de canales: `config/youtube-channels.json`.
 - Fuente de temáticas/noticias: `https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json` (`tags_noticias`, `tema`, `contexto`).
-- Filtro de título (gate): el título del vídeo debe contener al menos una palabra de algún tag de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config). Si no coincide, se ignora antes de encolar. (La descripción no se usa para este gate.)
+- Filtro de título/descripción (gate): el título o la descripción del vídeo debe contener al menos una palabra de algún tag de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config). Si no coincide, se ignora antes de encolar.
+- Matching vídeo-noticia: se compara el vídeo (título/descripción y, tras analizar, transcripción) con las noticias por tags/tema; solo se encola si supera `minRelevanceScore` (mínimo 3). Si la coincidencia es ambigua, queda en `needs_review`.
+- Si tras analizar/transcribir se descarta el vídeo (p. ej. la transcripción apunta a otra noticia), no se dejan carpetas del slug en `reels/incoming`, `reels/work` ni `reels/published`.
 - Ejecución: `./script/run-automation.sh` (lógica en `src/automation/`).
 - Frecuencia: pasar `--watch` (o `--interval 3600`, por defecto 3600s = 1 hora). Para una sola ejecución usar `--once`.
 - Solo entran al flujo vídeos publicados hace menos de 24 horas (`maxAgeHours` en config; se valida al detectar y antes de procesar la cola).
@@ -75,7 +77,7 @@ node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPL
   - **Sin rótulo de título de noticia** (no mostrar headline/titular en pantalla).
   - **Subtítulos siempre activos en español** con lo que se dice en el vídeo (generados desde la transcripción). Mantener solo la marca `EL PANORAMAX` + subtítulos.
   - Estilo por defecto (código): **reveal palabra por palabra**, centrado, tipografía grande/alto contraste (viral legible), micro-zoom sutil del plano y cero aire muerto (tighten automático).
-  - **Vídeo no español**: traducir los subtítulos al español (revisar antes de exportar) manteniendo sentido y fidelidad; no publicar sin revisión de traducción.
+  - **Vídeo no español**: el pipeline detecta el idioma y traduce automáticamente los subtítulos al español (conservando `sourceText` original). Revisar fidelidad antes de exportar; si la traducción automática falla, la composición/exportación se bloquea hasta que queden en español.
   - No inventar texto. Si no hay transcripción/texto fiable, no forzar subtítulos inventados; marcar revisión manual.
 - Duración: objetivo preferente **60 s**, máximo **120 s** (margen flexible). Priorizar 1 minuto; usar hasta 2 minutos solo si hay contenido importante.
 - `split` divide automáticamente por cambio de plano (regla determinista, sin confirmación manual) y genera una salida por segmento/grupo; `merge` une los finales en un solo vídeo si hace falta.

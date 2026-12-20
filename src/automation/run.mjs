@@ -27,7 +27,7 @@ Opciones:
   --process-queue         Procesa la cola FIFO (default: true)
   --limit <n>             Máximo de vídeos a procesar en esta ejecución (default: 1)
   --news-file <ruta>      Usa un analisis_noticias.json local (para pruebas)
-  --title-tags-file <ruta> Usa un tags_top30.json local para el filtro de título (para pruebas)
+  --title-tags-file <ruta> Usa un tags_top30.json local para el filtro de título/descripción (para pruebas)
   --max-videos <n>        Máximo de vídeos recientes por canal
   --export                Exporta el render final (requiere --approve-video "APROBAR VIDEO")
   --publish               Sube/publica tras exportar (requiere --approve-upload "APROBAR UPLOAD")

@@ -695,6 +695,140 @@ print(json.dumps(out, ensure_ascii=False))
   return null;
 }
 
+function looksSpanishText(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return true;
+  // Heurística ligera: si detecta otro idioma con confianza suficiente, no-es.
+  const detected = detectLanguageFromText(t);
+  if (detected === "es") return true;
+  if (detected && detected !== "unknown") return false;
+  // Señales rápidas de español
+  if (/[áéíóúñ¿¡]/.test(t)) return true;
+  const esHits = (t.match(/\b(el|la|los|las|de|que|en|y|un|una|por|con|para|no|se|su|al|del|es|son|fue|como|más|pero|también|gobierno|presidente|votos|contra|favor)\b/g) || []).length;
+  const enHits = (t.match(/\b(the|and|for|that|with|this|are|was|were|from|have|has|not|you|your|mr|president|vote|votes|confirmed|without|objection)\b/g) || []).length;
+  if (enHits >= 2 && enHits > esHits) return false;
+  return true; // indeterminado: no forzar falso positivo
+}
+
+function redistributeTranslatedWords(originalWords, translatedText) {
+  const words = Array.isArray(originalWords) ? originalWords.map((w) => ({ ...w })) : [];
+  const tokens = String(translatedText || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length || !tokens.length) return words;
+  const nW = words.length;
+  const nT = tokens.length;
+  const out = [];
+  for (let j = 0; j < nW; j++) {
+    const si = Math.floor(j * nT / nW);
+    let ei = Math.floor((j + 1) * nT / nW);
+    if (j === nW - 1) ei = nT;
+    const chunk = tokens.slice(si, ei).join(" ").trim() || tokens[Math.min(j, nT - 1)] || words[j].text;
+    out.push({ ...words[j], text: chunk });
+  }
+  return out;
+}
+
+function ensureSpanishCaptions(captions, { analysis = null, transcript = null, force = false, contextLabel = "" } = {}) {
+  if (!captions || typeof captions !== "object") return { captions, changed: false, translated: false, blockedReason: null };
+  const items = Array.isArray(captions.items) ? captions.items.map((it) => ({ ...it, ...(Array.isArray(it.words) ? { words: it.words.map((w) => ({ ...w })) } : {}) })) : [];
+  const next = { ...captions, items, language: "es" };
+
+  const langHint = String(captions.sourceLanguage || analysis?.transcriptionLanguage || analysis?.sourceLanguage || "auto").toLowerCase();
+  let srcLang = langHint;
+
+  // Muestra representativa (inicio + medio + fin) para no dejar pasar bloques en otro idioma.
+  const sampleIndices = new Set();
+  const n = items.length;
+  for (let i = 0; i < Math.min(12, n); i++) sampleIndices.add(i);
+  for (let i = Math.max(0, Math.floor(n / 2) - 6); i < Math.min(n, Math.floor(n / 2) + 6); i++) sampleIndices.add(i);
+  for (let i = Math.max(0, n - 12); i < n; i++) sampleIndices.add(i);
+  for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 20))) sampleIndices.add(i);
+  const sampleItems = [...sampleIndices].sort((a,b)=>a-b).map((i) => items[i]).filter(Boolean);
+  const sampleText = sampleItems.map((it) => it.sourceText || it.text || "").join(" ").trim() ||
+    (Array.isArray(transcript) ? transcript.slice(0, 160).map((w) => w.text).join(" ") : "");
+
+  if (!srcLang || srcLang === "auto") {
+    const detected = detectLanguageFromText(sampleText);
+    if (detected && detected !== "unknown") srcLang = detected;
+  }
+
+  const sourceIsSpanish = srcLang === "es" || srcLang === "es-es" || srcLang.startsWith("es");
+  const knownNonSpanish = Boolean(srcLang) && srcLang !== "auto" && !sourceIsSpanish;
+
+  // Evaluar texto real (no confiar ciegamente en la etiqueta).
+  const sampleIsSpanish = looksSpanishText(sampleText);
+  let nonSpanishCount = 0;
+  let checkedCount = 0;
+  let maxNonSpanishRun = 0;
+  let currentRun = 0;
+  for (const it of items) {
+    const t = String(it.text || "").trim();
+    if (!t) continue;
+    checkedCount++;
+    const isEs = looksSpanishText(t);
+    if (!isEs) { nonSpanishCount++; currentRun++; maxNonSpanishRun = Math.max(maxNonSpanishRun, currentRun); }
+    else { currentRun = 0; }
+  }
+  const nonSpanishRatio = checkedCount ? nonSpanishCount / checkedCount : 0;
+  const hasNonSpanishBlock = maxNonSpanishRun >= 3;
+  const mostlyNonSpanish = nonSpanishRatio >= 0.2;
+
+  // Si la etiqueta dice "es" pero el texto evidencia otro idioma, no confiar en la etiqueta.
+  const mislabeledAsSpanish = sourceIsSpanish && (!sampleIsSpanish || mostlyNonSpanish || hasNonSpanishBlock);
+  const clearlyNonSpanish = knownNonSpanish || (!sourceIsSpanish && !sampleIsSpanish) || mislabeledAsSpanish;
+
+  // Si ya está en español de forma consistente, solo normalizar.
+  if (!clearlyNonSpanish) {
+    const changed = captions.language !== "es" || captions.sourceLanguage !== (srcLang || captions.sourceLanguage || "es");
+    next.sourceLanguage = srcLang || captions.sourceLanguage || "es";
+    next.language = "es";
+    return { captions: next, changed, translated: false, blockedReason: null };
+  }
+
+  // Si ya fue traducido de verdad (la mayoría ES y conserva sourceText distinto), no retraducir salvo force.
+  const translatedCount = items.filter((it) => it.sourceText && it.text && it.sourceText !== it.text).length;
+  const translatedRatio = items.length ? translatedCount / items.length : 0;
+  const alreadyTranslated = !force && translatedRatio >= 0.6 && sampleIsSpanish && nonSpanishRatio < 0.1;
+  if (alreadyTranslated) {
+    next.sourceLanguage = (mislabeledAsSpanish ? (detectLanguageFromText(items.map((it)=>it.sourceText||"").join(" ")) || srcLang || "auto") : (srcLang || "auto"));
+    next.language = "es";
+    return { captions: next, changed: captions.language !== "es", translated: false, blockedReason: null };
+  }
+
+  const realSourceLang = mislabeledAsSpanish
+    ? (detectLanguageFromText(items.slice(0, 40).map((it) => it.sourceText || it.text || "").join(" ")) || "auto")
+    : (srcLang || "auto");
+  const texts = items.map((it) => String(it.sourceText || it.text || "").trim());
+  console.log(`Idioma no español detectado (${realSourceLang})${contextLabel ? ` en ${contextLabel}` : ""}. Traduciendo subtítulos a español...`);
+  const translatedTexts = translateTextsToSpanish(texts, realSourceLang === "auto" ? "auto" : realSourceLang);
+  if (!translatedTexts || translatedTexts.length !== items.length) {
+    next.sourceLanguage = realSourceLang;
+    next.language = "es";
+    next.needsReview = true;
+    next.note = `Traducción automática fallida (${realSourceLang} -> es). Requiere traducción manual antes de exportar.`;
+    return { captions: next, changed: true, translated: false, blockedReason: `No se pudieron traducir automáticamente los subtítulos (${realSourceLang} -> es).` };
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    const original = String(items[i].sourceText || items[i].text || "").trim();
+    const translated = String(translatedTexts[i] || "").trim();
+    items[i].sourceText = original;
+    items[i].text = translated || original;
+    if (Array.isArray(items[i].words) && items[i].words.length) {
+      items[i].words = redistributeTranslatedWords(items[i].words, items[i].text);
+    }
+    items[i].needsReview = true;
+  }
+
+  next.items = items;
+  next.sourceLanguage = realSourceLang;
+  next.language = "es";
+  next.needsReview = true;
+  next.translatedAt = nowIso();
+  next.note = `Traducción automática al español desde ${realSourceLang}. IMPORTANTE: revisa fidelidad/sentido antes de exportar. sourceText conserva el original.`;
+  console.log(`Subtítulos traducidos automáticamente a español (${items.length} cues).`);
+  return { captions: next, changed: true, translated: true, blockedReason: null };
+}
+
 function cmdCaptions(args) {
   const slug = resolveSlug(args);
   const p = pathsFor(slug);
@@ -743,6 +877,9 @@ function cmdCaptions(args) {
       for (let i = 0; i < items.length; i++) {
         items[i].sourceText = items[i].sourceText || items[i].text;
         items[i].text = translatedTexts[i];
+        if (Array.isArray(items[i].words) && items[i].words.length) {
+          items[i].words = redistributeTranslatedWords(items[i].words, items[i].text);
+        }
         items[i].needsReview = true; // traducción automática: requiere revisión humana
       }
       translatedAutomatically = true;
@@ -993,68 +1130,71 @@ function cmdCompose(args) {
   // Prefer captions.es.json (artefacto editable) sobre EDL.subtitles; fallback a EDL.
   let captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
     : (edl.subtitles ? normalizeCaptions(edl.subtitles) : null);
+  const analysis = exists(p.analysisJson) ? readJson(p.analysisJson, {}) : {};
+  const rawTranscript = exists(p.transcriptJson) ? readJson(p.transcriptJson) : null;
+  const transcriptWords = (rawTranscript && !rawTranscript.error) ? normalizeTranscript(rawTranscript) : [];
+
   // Siempre generar subtítulos si faltan (a partir de la transcripción).
-  if (!captions && exists(p.transcriptJson)) {
+  if (!captions && transcriptWords.length) {
     try {
-      const analysis = readJson(p.analysisJson, {});
       let lang = String(analysis.transcriptionLanguage || analysis.sourceLanguage || "auto").toLowerCase();
-      const raw = readJson(p.transcriptJson);
-      if (raw && !raw.error) {
-        const words = normalizeTranscript(raw);
-        if (words.length) {
-          if (!lang || lang === "auto") {
-            const sample = words.slice(0, 120).map((w) => w.text).join(" ");
-            const detected = detectLanguageFromText(sample);
-            if (detected && detected !== "unknown") lang = detected;
-          }
-          const isSpanish = lang === "es" || lang === "es-es" || lang.startsWith("es");
-          const isUnknown = !lang || lang === "auto";
-          const knownNonSpanish = !isUnknown && !isSpanish;
-          const needsReview = !isSpanish;
-          const cues = buildCaptionCues(words, { maxSeconds: 2.4, maxChars: 56, gap: 0.45, maxWords: 7 });
-          const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview, ...(Array.isArray(c.words) && c.words.length ? { words: c.words } : {}) }));
-          let translatedAutomatically = false;
-          if (knownNonSpanish) {
-            console.log(`Idioma no español detectado (${lang}). Traduciendo subtítulos a español...`);
-            const translatedTexts = translateTextsToSpanish(items.map((it) => it.text), lang);
-            if (translatedTexts && translatedTexts.length === items.length) {
-              for (let i = 0; i < items.length; i++) {
-                items[i].sourceText = items[i].sourceText || items[i].text;
-                items[i].text = translatedTexts[i];
-                items[i].needsReview = true;
-              }
-              translatedAutomatically = true;
-            } else {
-              console.log("No se pudo traducir automáticamente. Se dejan subtítulos originales pendientes de traducción manual.");
-            }
-          }
-          const finalNeedsReview = translatedAutomatically ? true : needsReview;
-          captions = { enabled: true, language: "es", sourceLanguage: lang || "es", mode: "captions-only", style: "viral-reveal", headlineSeconds: 3, needsReview: finalNeedsReview, items };
-          writeJson(p.captionsJson, {
-            version: 1, slug, createdAt: nowIso(), source: path.relative(ROOT, p.sourceMp4),
-            sourceLanguage: lang || "es", language: "es", mode: "captions-only", style: "viral-reveal", headlineSeconds: 3, needsReview: finalNeedsReview,
-            note: isSpanish
-              ? "Subtítulos automáticos en español (del audio). Revisa cortes/legibilidad. Sin rótulo de título; solo marca + subtítulos."
-              : (translatedAutomatically
-                ? "Traducción automática al español desde audio no español. IMPORTANTE: revisa fidelidad/sentido antes de exportar. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos."
-                : (knownNonSpanish
-                  ? "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos."
-                  : "Idioma de origen no confirmado (auto). Verifica que los subtítulos estén en español fiel al audio; si el audio no es español, tradúcelos y conserva `sourceText`. Marca needsReview=false cuando esté revisado.")),
-            items,
-          });
-          console.log(isSpanish
-            ? `Subtítulos ES generados automáticamente desde transcripción (${p.captionsJson}).`
-            : (translatedAutomatically
-              ? `Subtítulos traducidos automáticamente (${lang} -> es). Revisa fidelidad en ${p.captionsJson}.`
-              : (knownNonSpanish
-                ? `Subtítulos generados automáticamente (${lang}, requiere traducción a español). Revisa/traduce en ${p.captionsJson}.`
-                : `Subtítulos generados automáticamente (idioma auto/no confirmado). Verifica idioma y fidelidad en ${p.captionsJson}.`)));
-        }
+      if (!lang || lang === "auto") {
+        const sample = transcriptWords.slice(0, 120).map((w) => w.text).join(" ");
+        const detected = detectLanguageFromText(sample);
+        if (detected && detected !== "unknown") lang = detected;
       }
+      const cues = buildCaptionCues(transcriptWords, { maxSeconds: 2.4, maxChars: 56, gap: 0.45, maxWords: 7 });
+      const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, ...(Array.isArray(c.words) && c.words.length ? { words: c.words } : {}) }));
+      captions = { enabled: true, language: "es", sourceLanguage: lang || "auto", mode: "captions-only", style: "viral-reveal", headlineSeconds: 3, needsReview: false, items };
     } catch (e) {
       console.warn(`No se pudieron generar subtítulos automáticos: ${e.message}`);
     }
   }
+
+  // Regla de proyecto: subtítulos siempre en español. Si el origen no es ES, traducir y persistir.
+  if (captions?.enabled) {
+    const ensured = ensureSpanishCaptions(captions, { analysis, transcript: transcriptWords, contextLabel: p.captionsJson });
+    captions = ensured.captions;
+    if (ensured.blockedReason) {
+      throw new Error(`Subtítulos no válidos para exportación/composición (${slug}): ${ensured.blockedReason}`);
+    }
+    // Persistir captions normalizados/traducidos (artefacto editable)
+    const captionsDoc = {
+      version: 1,
+      slug,
+      createdAt: exists(p.captionsJson) ? (readJson(p.captionsJson, {}).createdAt || nowIso()) : nowIso(),
+      updatedAt: nowIso(),
+      source: path.relative(ROOT, p.sourceMp4),
+      sourceLanguage: captions.sourceLanguage || analysis.transcriptionLanguage || analysis.sourceLanguage || "auto",
+      language: "es",
+      mode: captions.mode || "captions-only",
+      style: captions.style || "viral-reveal",
+      headlineSeconds: Number(captions.headlineSeconds || 3),
+      needsReview: Boolean(captions.needsReview),
+      note: captions.note || "Subtítulos en español. Revisa fidelidad si fueron traducidos automáticamente.",
+      items: Array.isArray(captions.items) ? captions.items : [],
+    };
+    writeJson(p.captionsJson, captionsDoc);
+    // Sincronizar también en EDL para evitar divergencias
+    if (exists(p.edlJson)) {
+      try {
+        const edl2 = readJson(p.edlJson);
+        edl2.subtitles = {
+          enabled: true,
+          language: "es",
+          sourceLanguage: captionsDoc.sourceLanguage,
+          mode: captionsDoc.mode,
+          style: captionsDoc.style,
+          headlineSeconds: captionsDoc.headlineSeconds,
+          needsReview: captionsDoc.needsReview,
+          items: captionsDoc.items,
+        };
+        writeJson(p.edlJson, edl2);
+      } catch {}
+    }
+    captions = captionsDoc;
+  }
+
   if (captions?.enabled && captions.needsReview) {
     console.log("Aviso: los subtítulos están marcados como needsReview=true. Revísalos/tradúcelos al español antes de exportar.");
   }
@@ -1510,6 +1650,46 @@ function exportOne(slug, approve) {
   if (edl) {
     const errors = validateEdl(edl);
     if (errors.length) throw new Error(`EDL inválida (${slug}):\n- ${errors.join("\n- ")}`);
+  }
+
+  // Regla de proyecto: subtítulos siempre en español antes de exportar.
+  if (exists(p.captionsJson)) {
+    const captions = normalizeCaptions(readJson(p.captionsJson));
+    const analysis = exists(p.analysisJson) ? readJson(p.analysisJson, {}) : {};
+    const rawTranscript = exists(p.transcriptJson) ? readJson(p.transcriptJson) : null;
+    const transcriptWords = (rawTranscript && !rawTranscript.error) ? normalizeTranscript(rawTranscript) : [];
+    const ensured = ensureSpanishCaptions(captions, { analysis, transcript: transcriptWords, contextLabel: p.captionsJson });
+    const nextCaptions = ensured.captions;
+    if (ensured.blockedReason) {
+      throw new Error(`Exportación bloqueada (${slug}): ${ensured.blockedReason}. Revisa ${p.captionsJson}.`);
+    }
+    if (ensured.changed) {
+      writeJson(p.captionsJson, {
+        ...readJson(p.captionsJson, {}),
+        ...nextCaptions,
+        language: "es",
+        updatedAt: nowIso(),
+        items: Array.isArray(nextCaptions.items) ? nextCaptions.items : [],
+      });
+      // mantener EDL sincronizada si existe
+      if (exists(p.edlJson)) {
+        try {
+          const edl2 = readJson(p.edlJson);
+          edl2.subtitles = { ...(edl2.subtitles || {}), ...nextCaptions, language: "es" };
+          writeJson(p.edlJson, edl2);
+        } catch {}
+      }
+      console.log(`[${slug}] Subtítulos normalizados/traducidos a español antes de exportar.`);
+      // Importante: el proyecto HyperFrames ya fue compuesto; si cambian subtítulos, hay que recomponer.
+      throw new Error(`Los subtítulos se actualizaron a español para ${slug}. Ejecuta compose de nuevo y luego exporta (para que el render incluya la traducción).`);
+    }
+    // Si sigue marcado no-español por algún motivo, bloquear.
+    const src = String(nextCaptions.sourceLanguage || "").toLowerCase();
+    const srcIsEs = src === "es" || src === "es-es" || src.startsWith("es");
+    const sampleText = (nextCaptions.items || []).slice(0, 12).map((it) => it.text || "").join(" ");
+    if (!srcIsEs && !looksSpanishText(sampleText)) {
+      throw new Error(`Exportación bloqueada (${slug}): los subtítulos no están en español. Revisa/traduce ${p.captionsJson}.`);
+    }
   }
 
   console.log(`\n[${slug}] Ejecutando hyperframes check...`);
