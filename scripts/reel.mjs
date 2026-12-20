@@ -1447,6 +1447,20 @@ function pickUploadFile(p, explicitFile) {
   throw new Error(`No se encontró vídeo para subir. Exporta primero (${p.finalMp4}) o pasa --file <ruta.mp4>.`);
 }
 
+function toHashtag(tag) {
+  const clean = String(tag || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]/g, "");
+  return clean ? `#${clean}` : "";
+}
+
+function buildHashtags(tags) {
+  return Array.from(new Set((Array.isArray(tags) ? tags : [])
+    .map((t) => toHashtag(t))
+    .filter(Boolean)));
+}
+
 function buildUploadMetadata({ p, args }) {
   const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
   const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
@@ -1462,6 +1476,13 @@ function buildUploadMetadata({ p, args }) {
     (primary?.headline && String(primary.headline).trim()) ||
     (primary?.title && String(primary.title).trim()) ||
     p.slug;
+
+  const tagsArg = args.tags ? String(args.tags) : "";
+  const tags = tagsArg
+    ? tagsArg.split(",").map((t) => t.trim()).filter(Boolean)
+    : (Array.isArray(publishMeta?.tags) && publishMeta.tags.length
+      ? publishMeta.tags.map((t) => String(t).trim()).filter(Boolean)
+      : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean));
 
   const descArg = args.description ? String(args.description).trim() : "";
   let description = descArg;
@@ -1480,15 +1501,18 @@ function buildUploadMetadata({ p, args }) {
       if (q) lines.push("", `"${q}"`);
     }
     lines.push("", "Editado con El Panoramax.");
+    const hashtags = buildHashtags(tags);
+    if (hashtags.length) {
+      lines.push("");
+      lines.push(hashtags.join(" "));
+    }
     description = lines.join("\n").trim();
+  } else if (!descArg) {
+    const hashtags = buildHashtags(tags);
+    if (hashtags.length && !/(^|\s)#\p{L}[\p{L}\p{N}_]*/u.test(description)) {
+      description = `${description}\n\n${hashtags.join(" ")}`.trim();
+    }
   }
-
-  const tagsArg = args.tags ? String(args.tags) : "";
-  const tags = tagsArg
-    ? tagsArg.split(",").map((t) => t.trim()).filter(Boolean)
-    : (Array.isArray(publishMeta?.tags) && publishMeta.tags.length
-      ? publishMeta.tags.map((t) => String(t).trim()).filter(Boolean)
-      : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean));
 
   const privacyStatus = String(args.privacy || "private").trim();
   const allowedPrivacy = new Set(["private", "unlisted", "public"]);

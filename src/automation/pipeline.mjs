@@ -83,10 +83,29 @@ export function makeVideoSlug(video, news) {
   return slugify(`auto-${ymd}-${channel}-${tema}-${id}`).slice(0, 71);
 }
 
+function toHashtag(tag) {
+  const clean = String(tag || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]/g, "");
+  return clean ? `#${clean}` : "";
+}
+
+export function buildHashtags(tags) {
+  return Array.from(new Set((Array.isArray(tags) ? tags : [])
+    .map((t) => toHashtag(t))
+    .filter(Boolean)));
+}
+
 export function buildPublishMeta({ news, video }) {
   const tema = String(news.tema || "").trim();
   const contexto = String(news.contexto || "").trim();
   const newsUrl = news.url || null;
+  const tags = Array.from(new Set([
+    "El Panoramax",
+    ...(Array.isArray(news.tags) ? news.tags.slice(0, 8) : []),
+  ].map((t) => String(t).trim()).filter(Boolean)));
+  const hashtags = buildHashtags(tags);
   const lines = [];
   if (contexto) lines.push(contexto);
   if (newsUrl) {
@@ -95,10 +114,10 @@ export function buildPublishMeta({ news, video }) {
   }
   if (lines.length) lines.push("");
   lines.push("Editado con El Panoramax.");
-  const tags = Array.from(new Set([
-    "El Panoramax",
-    ...(Array.isArray(news.tags) ? news.tags.slice(0, 8) : []),
-  ].map((t) => String(t).trim()).filter(Boolean)));
+  if (hashtags.length) {
+    lines.push("");
+    lines.push(hashtags.join(" "));
+  }
   return {
     version: 1,
     title: tema,

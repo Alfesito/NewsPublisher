@@ -76,8 +76,9 @@ test("buildPublishMeta usa tema y contexto de la noticia", () => {
   assert.match(meta.description, /Contexto editorial\./);
   assert.match(meta.description, /Análisis relacionado: https:\/\/elpanoramax.com\/n1/);
   assert.match(meta.description, /Editado con El Panoramax\./);
+  assert.match(meta.description, /#ElPanoramax #Vox #UE/);
   assert.doesNotMatch(meta.description, /Fuente original/);
-  assert.doesNotMatch(meta.description, /Canal/);
+  assert.doesNotMatch(meta.description, /\bCanal\b/);
   assert.ok(meta.tags.includes("Vox"));
 });
 
