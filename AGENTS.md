@@ -6,8 +6,8 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 
 ## Reglas editoriales
 
-- Usar solo material proporcionado manualmente o una URL indicada manualmente por el usuario.
-- No buscar vídeos automáticamente.
+- Usar solo material proporcionado manualmente, una URL indicada manualmente por el usuario, o vídeos detectados automáticamente desde los canales configurados en `config/youtube-channels.json`.
+- No hacer búsqueda abierta de vídeos en la web/redes; la detección automática se limita a los canales de YouTube configurados explícitamente.
 - No generar voz, narración, música por defecto ni material ficticio.
 - Mantener el audio original.
 - No alterar el sentido de las declaraciones ni unir frases separadas si cambia el significado.
@@ -16,7 +16,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 
 ## Flujo
 
-1. **Ingesta**: archivo local o URL de YouTube manual (`yt-dlp`).
+1. **Ingesta**: archivo local, URL de YouTube manual, o URL detectada por el trigger automático desde canales configurados (`yt-dlp`).
 2. **Análisis**: `ffprobe` + `ffmpeg` + transcripción con Whisper (`--language es|auto|...`).
 3. **Subtítulos (opcional)**: si el audio no está en español, generar `captions.es.json`, traducir/revisar y activar en la EDL.
 4. **Selección / split**: propuesta editorial con timestamps, título, interlocutor y advertencias. Si hay cambios de plano, `split` genera segmentos automáticamente.
@@ -25,6 +25,19 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 7. **Composición**: proyecto HyperFrames vertical 1080x1920, 30 fps.
 8. **Revisión humana**: preview y edición manual.
 9. **Exportación**: solo tras aprobación explícita `APROBAR VIDEO`.
+
+### Automatización (trigger)
+
+- Configuración de canales: `config/youtube-channels.json`.
+- Fuente de temáticas/noticias: `https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json` (`tags_noticias`, `tema`, `contexto`).
+- Filtro de título (gate): el título del vídeo debe contener al menos una palabra de algún tag de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config). Si no coincide, se ignora antes de encolar. (La descripción no se usa para este gate.)
+- Ejecución: `./script/run-automation.sh` (lógica en `src/automation/`).
+- Frecuencia: pasar `--watch` (o `--interval 3600`, por defecto 3600s = 1 hora). Para una sola ejecución usar `--once`.
+- Solo entran al flujo vídeos publicados hace menos de 24 horas (`maxAgeHours` en config; se valida al detectar y antes de procesar la cola).
+- Solo entran vídeos con duración menor de 5 minutos (`maxDurationSeconds` en config, por defecto 300s). Si la duración es desconocida, se omiten.
+- Si detecta varios vídeos candidatos, los encola y procesa en FIFO.
+- Si un vídeo coincide con una noticia, el título de publicación usa `tema` y la descripción usa `contexto` de la noticia y, si existe, el enlace de análisis (sin fuente original ni canal).
+- Por defecto prepara hasta `compose`/revisión. Puede exportar/publicar en foreground solo con aprobaciones explícitas (`--export --approve-video "APROBAR VIDEO" --publish --approve-upload "APROBAR UPLOAD"`); nunca en background.
 
 ## Comandos principales
 
@@ -59,16 +72,16 @@ node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPL
 - Los textos en pantalla deben ser fieles, breves y legibles en móvil.
 - Ritmo y micro-cortes: revisar `silences.json` (si existe) y las pausas largas donde el interlocutor solo piensa. Se pueden hacer micro-cortes (editar `ranges` en la EDL) para eliminar silencios incómodos y mejorar fluidez, sin cortar a mitad de frase ni cambiar el sentido.
 - Formato de textos:
-  - **Arriba (contexto)**: quién habla y/o dónde (`speaker` + `location`) **solo cuando se sepa**. Si no se sabe la persona ni el lugar, no mostrar rótulo superior.
-  - **Abajo (mensaje)**: una frase corta que resuma qué ha pasado o qué piensa/defiende el protagonista (`headline`).
-  - Usar metadatos de la fuente (`source-metadata.json`, título/descripción/canal) como pista; no inventar identidad ni ubicación.
-  - El `headline` debe resumir el tramo seleccionado, no solo sus primeras palabras.
-  - Si no hay transcripción/texto fiable, **no forzar textos en pantalla** (sin headline/subtítulos inventados); dejar sin rótulos y marcar revisión manual.
+  - **Sin rótulo de título de noticia** (no mostrar headline/titular en pantalla).
+  - **Subtítulos siempre activos en español** con lo que se dice en el vídeo (generados desde la transcripción). Mantener solo la marca `EL PANORAMAX` + subtítulos.
+  - **Vídeo no español**: traducir los subtítulos al español (revisar antes de exportar) manteniendo sentido y fidelidad; no publicar sin revisión de traducción.
+  - No inventar texto. Si no hay transcripción/texto fiable, no forzar subtítulos inventados; marcar revisión manual.
 - Duración: objetivo preferente **60 s**, máximo **120 s** (margen flexible). Priorizar 1 minuto; usar hasta 2 minutos solo si hay contenido importante.
 - `split` divide automáticamente por cambio de plano (regla determinista, sin confirmación manual) y genera una salida por segmento/grupo; `merge` une los finales en un solo vídeo si hace falta.
 - **Preferencia operativa:** cuando se detecten cambios de plano, generar vídeos separados por segmento/plano (usar `split` y exportar cada parte). No fusionar con `merge` salvo petición explícita del usuario.
 - **Curación de prescindibles:** después de `split`/selección, no añadir ni exportar partes prescindibles. Quedarse solo con las más importantes. Descartar (no seleccionar/no exportar) segmentos muy cortos o sin sustancia, especulativos, confusos/garbled, procedimentales/de bajo impacto, o redundantes cuando repiten el mismo mensaje (conservar la versión más clara y contundente). Dejar constancia breve del descarte.
 - Antes de exportar: duración dentro del máximo permitido (objetivo 60 s, máx 120 s con margen flexible), 1080x1920, 30 fps, audio original, `hyperframes check` en verde.
+- **HyperFrames media (evitar render negro/sin audio):** `hyperframes/assets/source.mp4` debe ser un **archivo real dentro del proyecto** (no symlink a una ruta fuera del proyecto). HyperFrames puede omitir media “outside the project” en proyectos no creados en esta máquina, y entonces el render sale negro/sin audio (404 del asset, sin stream de audio, bitrate muy bajo). Si `compose` dejó un symlink, reemplazarlo por copia del source antes de renderizar/exportar.
 - La subida/publicación (YouTube/Facebook/Instagram) exige aprobación explícita `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: publica solo con aprobación explícita.
 
 ## Skills del proyecto

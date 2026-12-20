@@ -38,3 +38,4 @@ Usa esta skill cuando el usuario quiera crear o continuar un Reel político en e
 - **Curación de prescindibles:** no añadir ni exportar partes prescindibles. Quedarse solo con las más importantes; descartar cortas/sin sustancia, especulativas, confusas, procedimentales/de bajo impacto o redundantes (conservar la más clara/contundente). Registrar brevemente el motivo.
 - Antes de componer, valida la duración: objetivo 60 s, máximo 120 s (margen flexible). Prioriza 1 minuto.
 - Antes de exportar, ejecuta `node scripts/reel.mjs export ... --approve "APROBAR VIDEO"`.
+- **Evitar render negro/sin audio:** antes de renderizar, confirma que `reels/work/<slug>/hyperframes/assets/source.mp4` es un archivo real dentro del proyecto (no symlink externo). Si HyperFrames lo marca como "outside the project" y da `404/media_load_failed`, el MP4 sale negro y sin audio; solución: copiar el source dentro de `hyperframes/assets/` y volver a renderizar.

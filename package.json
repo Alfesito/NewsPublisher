@@ -5,7 +5,9 @@
   "scripts": {
     "test": "node --test",
     "reel": "node scripts/reel.mjs",
-    "doctor": "node scripts/reel.mjs doctor"
+    "doctor": "node scripts/reel.mjs doctor",
+    "automation": "node src/automation/run.mjs",
+    "automation:dry-run": "node src/automation/run.mjs --dry-run --discover-only"
   },
   "dependencies": {
     "googleapis": "^191.0.0"

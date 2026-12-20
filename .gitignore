@@ -20,3 +20,6 @@ reels/**/.hyperframes/
 *.mp4
 *.mov
 
+
+# Automation runtime state
+reels/automation/

@@ -92,7 +92,10 @@ export function assertSafeSlug(slug) {
 }
 
 export function resolveSlug(args) {
-  return assertSafeSlug(slugify(args.slug || args._[0] || ""));
+  const raw = String(args.slug || args._[0] || "").trim();
+  // Si ya es un slug seguro, respetarlo tal cual (evita truncar sufijos como -part-001).
+  if (raw && /^[a-z0-9][a-z0-9-]*$/.test(raw)) return raw;
+  return assertSafeSlug(slugify(raw));
 }
 
 export function secondsToClock(s) {
@@ -195,7 +198,7 @@ export function normalizeCaptions(raw) {
     enabled: raw.enabled !== false,
     language: raw.language || "es",
     sourceLanguage: raw.sourceLanguage || raw.from || null,
-    mode: raw.mode || "headline-then-captions",
+    mode: raw.mode || "captions-only",
     headlineSeconds: typeof raw.headlineSeconds === "number" ? raw.headlineSeconds : 3,
     needsReview: Boolean(raw.needsReview),
     items: items
@@ -255,6 +258,7 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
     const fullEnd = round2(Math.max(1, Math.min(sourceDuration, 90)));
     const exceedsMax = fullEnd > hardMax;
     const safeEnd = exceedsMax ? hardMax : fullEnd;
+    const autoHeadline = suggestHeadline(text);
     return [{
       id: "clip-001",
       start: 0,
@@ -266,8 +270,8 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
       reason: exceedsMax
         ? `Vídeo corto (<=90s): se intentó conservar completo, pero supera el máximo ${hardMax}s; ajusta inicio/fin para quedarte con la parte relevante.`
         : "Vídeo corto (<=90s): se conserva completo por defecto; recortar solo partes no relevantes.",
-      title: suggestHeadline(text || "Declaración completa"),
-      headline: suggestHeadline(text || "Declaración completa"),
+      title: autoHeadline,
+      headline: autoHeadline,
       titlePosition: "bottom",
       confidence: "media",
       contextNeeded: "Verificar contexto completo antes de publicar.",
@@ -277,6 +281,7 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
         "Revisar fidelidad y contexto de la declaración.",
         ...(fullEnd > preferred && !exceedsMax ? [`La duración (${fullEnd}s) supera el objetivo de ${preferred}s; prioriza ${preferred}s si no hay mucho contenido clave.`] : []),
         ...(exceedsMax ? [`La fuente supera ${hardMax}s: recorta manualmente el tramo menos relevante en la EDL.`] : []),
+        ...(!autoHeadline ? ["No se generó titular automático corto; déjalo vacío o escribe una frase corta manual."] : []),
       ],
       score: scoreSegment(text),
       selected: true,
@@ -286,6 +291,7 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
   return segments
     .map((seg, i) => {
       const duration = round2(seg.end - seg.start);
+      const autoHeadline = suggestHeadline(seg.text);
       return {
         id: `clip-${String(i + 1).padStart(3, "0")}`,
         start: round2(seg.start),
@@ -295,8 +301,8 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
         location: "",
         quote: seg.text,
         reason: "Propuesta automática inicial basada en la transcripción; requiere revisión editorial.",
-        title: suggestHeadline(seg.text),
-        headline: suggestHeadline(seg.text),
+        title: autoHeadline,
+        headline: autoHeadline,
         titlePosition: "bottom",
         confidence: duration >= 6 && duration <= 45 ? "media" : "baja",
         contextNeeded: "Verificar contexto completo antes de publicar.",
@@ -305,6 +311,7 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
           "Ubicación no verificada; dejar vacía si no se confirma.",
           "Revisar fidelidad y contexto de la declaración.",
           ...(duration > preferred ? [`Candidato largo (${duration}s): objetivo preferente ${preferred}s.`] : []),
+          ...(!autoHeadline ? ["No se generó titular automático corto; déjalo vacío o escribe una frase corta manual."] : []),
         ],
         score: scoreSegment(seg.text),
         selected: false,
@@ -316,31 +323,41 @@ export function buildCandidates(segments, { maxCandidates = 8, sourceDuration = 
     .map((c, idx) => ({ ...c, selected: idx === 0 }));
 }
 
+function toShortPhrase(text, max = 90) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim().replace(/^["'“”¿¡\s]+/, "").replace(/["'”\s]+$/, "");
+  if (!clean) return null;
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  const ranked = (sentences.length ? sentences : [clean]).map((s) => ({ s, score: scoreSegment(s) }));
+  ranked.sort((a, b) => b.score - a.score || a.s.length - b.s.length);
+  for (const cand of ranked) {
+    let phrase = cand.s.replace(/^["'“”¿¡\s]+/, "").replace(/["'”\s]+$/, "").trim();
+    if (!phrase) continue;
+    phrase = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+    // cortar por separadores naturales si queda largo
+    if (phrase.length > max) {
+      const cut = phrase.slice(0, max + 1);
+      const sep = Math.max(cut.lastIndexOf(", "), cut.lastIndexOf("; "), cut.lastIndexOf(": "), cut.lastIndexOf(" - "));
+      if (sep >= 35) phrase = cut.slice(0, sep).trim();
+    }
+    phrase = phrase.replace(/[,:;\-\s]+$/, "").trim();
+    if (phrase.length >= 12 && phrase.length <= max) return phrase;
+  }
+  // último intento: primera cláusula corta del texto original
+  let first = (sentences[0] || clean).replace(/^["'“”¿¡\s]+/, "").trim();
+  const clause = first.split(/(?<=[.!?])\s+|[;:]\s+|,\s+/)[0]?.trim() || first;
+  if (clause.length >= 12 && clause.length <= max) {
+    const out = (clause.charAt(0).toUpperCase() + clause.slice(1)).replace(/[,:;\-\s]+$/, "").trim();
+    if (out.length <= max) return out;
+  }
+  return null;
+}
+
 export function suggestTitle(text) {
-  const clean = String(text)
-    .replace(/\s+/g, " ")
-    .replace(/["""]/g, "")
-    .trim();
-  const words = clean.split(" ").filter(Boolean).slice(0, 9);
-  if (!words.length) return "Declaración destacada";
-  let title = words.join(" ");
-  title = title.charAt(0).toUpperCase() + title.slice(1);
-  if (clean.split(" ").length > words.length) title += "...";
-  return title.slice(0, 72);
+  return toShortPhrase(text, 72) || "";
 }
 
 export function suggestHeadline(text) {
-  const clean = String(text).replace(/\s+/g, " ").trim();
-  if (!clean) return "Declaración destacada";
-  // Prefer an informative sentence, not just the opening words.
-  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-  const ranked = (sentences.length ? sentences : [clean]).map((s) => ({ s, score: scoreSegment(s) }));
-  ranked.sort((a, b) => b.score - a.score || b.s.length - a.s.length);
-  let headline = ranked[0].s;
-  headline = headline.replace(/^["'“”¿¡\s]+/, "").trim();
-  headline = headline.charAt(0).toUpperCase() + headline.slice(1);
-  if (headline.length > 95) headline = headline.slice(0, 92).trim() + "...";
-  return headline;
+  return toShortPhrase(text, 90) || "";
 }
 
 export function suggestSpeakerFromMetadata(metadata) {
@@ -399,6 +416,7 @@ export function validateEdl(edl, opts = {}) {
   const selected = (edl.clips || []).filter((c) => c.selected);
   if (selected.length === 0) errors.push("No hay clips seleccionados.");
   const hardMax = Number(opts.maxDuration ?? TARGET.maxDuration ?? 120);
+  const hardTolerance = Number(opts.hardTolerance ?? TARGET.hardTolerance ?? 0);
   const preferred = Number(opts.preferredDuration ?? TARGET.preferredDuration ?? 60);
   const allowOverPreferred = opts.allowOverPreferred !== false;
   let total = 0;
@@ -416,11 +434,11 @@ export function validateEdl(edl, opts = {}) {
       if (r.end <= r.start) { errors.push(`${clip.id || "clip"}: fin <= inicio en rango.`); continue; }
       clipDur += (r.end - r.start);
     }
-    if (!clip.title || !String(clip.title).trim()) errors.push(`${clip.id || "clip"}: falta título.`);
+    // El titular en pantalla es opcional: si no hay frase corta fiable, se omite.
     if (clip.selected) total += clipDur;
   }
   total = round2(total);
-  if (total > hardMax) errors.push(`Duración seleccionada ${total}s supera el máximo ${hardMax}s.`);
+  if (total > hardMax + hardTolerance) errors.push(`Duración seleccionada ${total}s supera el máximo ${hardMax}s (margen ${hardTolerance}s).`);
   if (total <= 0) errors.push("La duración seleccionada es 0.");
   // Sobre objetivo preferente no es error (margen flexible); se reporta como warning aparte.
   if (total > preferred && allowOverPreferred) {
@@ -445,10 +463,11 @@ export function validateEdl(edl, opts = {}) {
 export function durationWarnings(edl, opts = {}) {
   const preferred = Number(opts.preferredDuration ?? TARGET.preferredDuration ?? 60);
   const hardMax = Number(opts.maxDuration ?? TARGET.maxDuration ?? 120);
+  const hardTolerance = Number(opts.hardTolerance ?? TARGET.hardTolerance ?? 0);
   const selected = (edl?.clips || []).filter((c) => c.selected);
   const total = round2(selected.reduce((a, c) => a + clipDuration(c), 0));
   const warnings = [];
-  if (total > hardMax) warnings.push(`Duración ${total}s supera el máximo ${hardMax}s.`);
+  if (total > hardMax + hardTolerance) warnings.push(`Duración ${total}s supera el máximo ${hardMax}s (margen ${hardTolerance}s).`);
   else if (total > preferred) warnings.push(`Duración ${total}s supera el objetivo preferente de ${preferred}s (se permite hasta ${hardMax}s si hay contenido importante).`);
   return { total, preferred, hardMax, warnings };
 }
@@ -464,7 +483,8 @@ export function escapeHtml(s) {
 
 export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips, captions = null }) {
   const captionConfig = captions ? normalizeCaptions(captions) : null;
-  const captionMode = captionConfig?.mode || "headline-then-captions";
+  // Regla editorial: sin rótulo de título de noticia; siempre subtítulos en español.
+  const captionMode = captionConfig?.enabled ? "captions-only" : "none";
   const headlineSeconds = captionConfig?.headlineSeconds ?? 3;
 
   // Expand ranges
@@ -485,8 +505,11 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
   const total = round2(cursor);
 
   const sceneHosts = segments
-    .map(
-      (s) => `      <div
+    .map((s) => {
+      const showHeadline = false; // sin rótulo de título de noticia
+      const showContext = false; // sin rótulos de contexto; solo marca + subtítulos
+      const headline = "";
+      return `      <div
         id="${s.sceneId}"
         class="clip"
         data-composition-id="${s.sceneId}"
@@ -499,17 +522,17 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         data-height="${TARGET.height}"
         style="position:absolute;inset:0;z-index:10;"
         data-variable-values='${JSON.stringify({
-          clipTitle: s.title || "",
-          headline: s.headline || s.title || "",
-          speaker: s.speaker || "",
-          location: s.location || "",
+          clipTitle: headline,
+          headline,
+          speaker: showContext ? (s.speaker || "") : "",
+          location: showContext ? (s.location || "") : "",
           sourceStart: s.sourceStart,
           titlePosition: s.titlePosition || "bottom",
-          headlineSeconds: (captionConfig?.enabled && captionMode === "headline-then-captions") ? headlineSeconds : 9999,
-          subtitleMode: (captionConfig?.enabled ? captionMode : "none"),
+          headlineSeconds: 9999,
+          subtitleMode: captionMode,
         }).replaceAll("'", "&#39;")}'
-      ></div>`,
-    )
+      ></div>`;
+    })
     .join("\n");
 
   const videoClips = segments
@@ -536,12 +559,7 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     for (const s of segments) {
       const cueSource = { start: s.sourceStart, end: s.sourceEnd };
       const cues = captionsForClip(captionConfig, cueSource, s.timelineStart);
-      const headlineOutAt = (captionMode === "headline-then-captions")
-        ? Math.min(Math.max(0.8, headlineSeconds), Math.max(0.8, s.duration - 0.1))
-        : 0;
-      const minStart = (captionMode === "headline-then-captions")
-        ? round2(s.timelineStart + headlineOutAt)
-        : s.timelineStart;
+      const minStart = s.timelineStart;
       for (let i = 0; i < cues.length; i++) {
         const cue = { ...cues[i] };
         if (cue.end <= minStart) continue;
@@ -618,33 +636,13 @@ ${captionClips}
 }
 
 export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = null }) {
-  const rawSpeaker = String(clip.speaker || "").trim();
-  const rawLocation = String(clip.location || "").trim();
-  const speakerKnown = rawSpeaker && rawSpeaker.toLowerCase() !== "interlocutor desconocido" && rawSpeaker.toLowerCase() !== "desconocido";
-  const locationKnown = Boolean(rawLocation);
-  const speaker = escapeHtml(rawSpeaker);
-  const location = escapeHtml(rawLocation);
-  const headline = escapeHtml(clip.headline || clip.title || "Declaración destacada");
-  const context = speakerKnown && locationKnown
-    ? `${speaker} · ${location}`
-    : (speakerKnown ? speaker : (locationKnown ? location : ""));
-  const showContext = Boolean(context);
   const id = clip.sceneId;
-  const captionConfig = captions ? normalizeCaptions(captions) : null;
-  const mode = captionConfig?.enabled ? (captionConfig.mode || "headline-then-captions") : "none";
-  const headlineSeconds = (mode === "headline-then-captions") ? Math.max(1.5, Number(captionConfig?.headlineSeconds ?? 3)) : sceneDuration;
-  const headlineOutAt = (mode === "headline-then-captions")
-    ? Math.min(Math.max(0.8, headlineSeconds), Math.max(0.8, sceneDuration - 0.1))
-    : Math.max(0.4, sceneDuration - 0.25);
-  const headlineFadeStart = (mode === "headline-then-captions")
-    ? Math.max(0.4, headlineOutAt - 0.25)
-    : Math.max(0.4, sceneDuration - 0.25);
-  const topBlock = showContext ? `
-        <div id="${id}-top" class="top clip" data-start="0" data-duration="${sceneDuration}">
-          <div class="inner">
-            <div id="${id}-speaker" class="speaker">${context}</div>
-          </div>
-        </div>` : "";
+  // Regla editorial: sin rótulos de título/contexto; solo marca + subtítulos.
+  const showContext = false;
+  const showHeadline = false;
+  const headlineFadeStart = Math.max(0.4, sceneDuration - 0.25);
+  const topBlock = "";
+  const bottomBlock = "";
   return `<!doctype html>
 <html lang="es">
   <body>
@@ -670,26 +668,15 @@ export function buildSceneHtml({ clip, sceneStart, sceneDuration, captions = nul
       </style>
       <div id="root" data-composition-id="${id}" data-width="${TARGET.width}" data-height="${TARGET.height}">
         ${showContext ? `<div id="${id}-gradient-top" class="gradient-top clip" data-start="0" data-duration="${sceneDuration}"></div>` : ""}
-        <div id="${id}-gradient-bottom" class="gradient-bottom clip" data-start="0" data-duration="${sceneDuration}"></div>${showContext ? `
-        <div id="${id}-top" class="top clip" data-start="0" data-duration="${sceneDuration}">
-          <div id="${id}-top-inner" class="inner">
-            <div id="${id}-speaker" class="speaker">${context}</div>
-          </div>
-        </div>` : ""}
-
-        <div id="${id}-bottom" class="bottom clip" data-start="0" data-duration="${sceneDuration}">
-          <div id="${id}-bottom-inner" class="inner">
-            <div id="${id}-headline" class="headline">${headline}</div>
-          </div>
-        </div>
+        ${showHeadline ? `<div id="${id}-gradient-bottom" class="gradient-bottom clip" data-start="0" data-duration="${sceneDuration}"></div>` : ""}${topBlock}${bottomBlock}
       </div>
       <script>
         window.__timelines = window.__timelines || {};
         const tl = gsap.timeline({ paused: true });
         ${showContext ? `tl.fromTo("#${id}-top-inner", { opacity: 0, y: -24 }, { opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }, 0);
         tl.to("#${id}-top-inner", { opacity: 0, duration: 0.22, ease: "power2.in" }, Math.max(0.4, ${sceneDuration} - 0.22));` : ""}
-        tl.fromTo("#${id}-bottom-inner", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 0.06);
-        tl.to("#${id}-bottom-inner", { opacity: 0, duration: 0.25, ease: "power2.in" }, ${headlineFadeStart});
+        ${showHeadline ? `tl.fromTo("#${id}-bottom-inner", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 0.06);
+        tl.to("#${id}-bottom-inner", { opacity: 0, duration: 0.25, ease: "power2.in" }, ${headlineFadeStart});` : ""}
         window.__timelines["${id}"] = tl;
       </script>
     </template>

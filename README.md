@@ -196,10 +196,36 @@ Notas:
 - `reels/published/<slug>/upload-facebook.json`: recibo de la subida a Facebook (si se subió).
 - `reels/published/<slug>/upload-instagram.json`: recibo de la publicación en Instagram (si se subió).
 
+## Automatización (trigger)
+
+Configura canales en `config/youtube-channels.json` y ejecuta:
+
+```bash
+# una ejecución (FIFO, 1 vídeo por defecto)
+./script/run-automation.sh --once
+
+# automático cada hora
+./script/run-automation.sh --watch
+
+# automático con intervalo personalizado (segundos)
+./script/run-automation.sh --watch --interval 1800
+
+# con cookies de YouTube (opcional, evita bloqueos)
+./script/run-automation.sh --once --cookies secrets/youtube/cookies.txt
+```
+
+- `--cookies <ruta>`: pasa cookies a `yt-dlp` para evitar bloqueos/verificación de YouTube. Si no se indica, el flujo se ejecuta sin cookies.
+
+El trigger detecta vídeos nuevos en los canales configurados, filtra por título o descripción (debe contener al menos un tag de `titleTagsSourceUrl`, por defecto `tags_top30.json` de News_Intelligence), los relaciona con `tags_noticias` de `analisis_noticias.json`, encola en FIFO y prepara la edición hasta `compose`/revisión. Solo entran vídeos publicados hace menos de 24 horas (`maxAgeHours` en `config/youtube-channels.json`; se comprueba al detectar y antes de procesar). Si hay coincidencia con noticia, usa `tema` como título y `contexto` como descripción. Por defecto no exporta/publica; puede hacerlo en foreground con aprobaciones explícitas:
+
+```bash
+./script/run-automation.sh --once --export --publish --approve-video "APROBAR VIDEO" --approve-upload "APROBAR UPLOAD"
+```
+
 ## Reglas importantes
 
-- Solo usar material proporcionado manualmente y con autorización de reutilización.
-- No hay búsqueda automática de vídeos ni publicación automática.
+- Usar solo material proporcionado manualmente, URL indicada manualmente, o vídeos detectados desde canales configurados en `config/youtube-channels.json`, con autorización de reutilización.
+- No hay búsqueda abierta de vídeos; la detección automática solo usa los canales configurados. No hay publicación automática.
 - No se elimina la marca de agua ni se oculta la procedencia.
 - Los comandos no sobrescriben cambios manuales salvo `--force`.
 - La EDL (`edit-decision-list.json`) es la fuente de verdad editorial.

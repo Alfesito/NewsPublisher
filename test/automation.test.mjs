@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { buildNewsIndex, matchTagsInText, normalizeNewsItem, normalizeText, tokenize, uniqueTokens } from "../src/automation/news-tags.mjs";
+import { rankNewsForVideo } from "../src/automation/relevance.mjs";
+import { enqueueVideo, nextQueued } from "../src/automation/queue.mjs";
+import { buildPublishMeta, loadConfig, makeVideoSlug } from "../src/automation/pipeline.mjs";
+import { getPublishedAtIso, getPublishedAtPrecision, isWithinLastHours } from "../src/automation/youtube-discovery.mjs";
+
+test("normalizeText/tokenize normalizan acentos y separadores", () => {
+  assert.equal(normalizeText("Política: Sánchez / Vox"), "politica sanchez vox");
+  assert.ok(tokenize("La corrupción en España").includes("corrupcion"));
+});
+
+test("normalizeNewsItem extrae tema, tags y contexto", () => {
+  const item = normalizeNewsItem({
+    id: "n1",
+    tema: "Tema X",
+    tags_noticias: ["Sánchez", "Vox"],
+    secciones: { contexto: "Contexto breve", desarrollo: "Detalle" },
+    newsletter: { elpanoramax_url: "https://elpanoramax.com/a" },
+  });
+  assert.equal(item.tema, "Tema X");
+  assert.deepEqual(item.tags, ["Sánchez", "Vox"]);
+  assert.equal(item.contexto, "Contexto breve");
+  assert.equal(item.url, "https://elpanoramax.com/a");
+});
+
+test("rankNewsForVideo selecciona noticia por tags en título", () => {
+  const news = buildNewsIndex([
+    normalizeNewsItem({ id: "a", tema: "Vox y fondos UE", tags_noticias: ["Vox", "Jorge Buxadé", "Fiscalía Europea"], secciones: { contexto: "c" } }),
+    normalizeNewsItem({ id: "b", tema: "Economía", tags_noticias: ["Inflación", "BCE"], secciones: { contexto: "c" } }),
+  ]);
+  const result = rankNewsForVideo({ title: "La Fiscalía Europea investiga a Buxadé y Vox", description: "" }, news, { minScore: 2 });
+  assert.equal(result.best.news.id, "a");
+  assert.ok(result.best.score >= 5);
+  assert.ok(result.best.matchedTags.some((t) => t.tag === "Vox"));
+});
+
+test("rankNewsForVideo devuelve null si no hay coincidencias", () => {
+  const news = buildNewsIndex([normalizeNewsItem({ id: "a", tema: "X", tags_noticias: ["Vox"], secciones: { contexto: "c" } })]);
+  const result = rankNewsForVideo({ title: "Receta de tortilla", description: "cocina" }, news, { minScore: 2 });
+  assert.equal(result.best, null);
+});
+
+test("enqueueVideo y nextQueued respetan FIFO", () => {
+  const q = { version: 1, items: [] };
+  enqueueVideo(q, { videoId: "v2", slug: "s2", detectedAt: "2026-01-02T00:00:00Z" });
+  enqueueVideo(q, { videoId: "v1", slug: "s1", detectedAt: "2026-01-01T00:00:00Z" });
+  enqueueVideo(q, { videoId: "v2", slug: "s2-dup" }); // duplicate
+  assert.equal(q.items.length, 2);
+  const next = nextQueued(q);
+  assert.equal(next.videoId, "v2"); // position/FIFO by enqueue order
+  next.status = "completed";
+  assert.equal(nextQueued(q).videoId, "v1");
+});
+
+test("makeVideoSlug es estable y seguro", () => {
+  const slug = makeVideoSlug(
+    { videoId: "abcDEF123", publishedAt: "20261219", channel: "Canal Uno", title: "Titulo" },
+    { tema: "La Fiscalía Europea cerca a Vox" },
+  );
+  assert.match(slug, /^auto-20261219-canal-uno-/);
+  assert.match(slug, /abcdef123/);
+  assert.ok(slug.length <= 80);
+});
+
+test("buildPublishMeta usa tema y contexto de la noticia", () => {
+  const meta = buildPublishMeta({
+    news: { id: "n1", tema: "Tema principal", contexto: "Contexto editorial.", url: "https://elpanoramax.com/n1", tags: ["Vox", "UE"] },
+    video: { url: "https://www.youtube.com/watch?v=abc", channel: "Canal" },
+  });
+  assert.equal(meta.title, "Tema principal");
+  assert.match(meta.description, /Contexto editorial\./);
+  assert.match(meta.description, /Análisis relacionado: https:\/\/elpanoramax.com\/n1/);
+  assert.match(meta.description, /Editado con El Panoramax\./);
+  assert.doesNotMatch(meta.description, /Fuente original/);
+  assert.doesNotMatch(meta.description, /Canal/);
+  assert.ok(meta.tags.includes("Vox"));
+});
+
+test("loadConfig normaliza defaults", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-auto-"));
+  const cfgPath = path.join(dir, "channels.json");
+  fs.writeFileSync(cfgPath, JSON.stringify({ channels: [{ name: "C1", url: "https://youtube.com/@c1" }] }));
+  const cfg = loadConfig(cfgPath);
+  assert.equal(cfg.channels.length, 1);
+  assert.equal(cfg.channels[0].enabled, true);
+  assert.equal(cfg.maxVideosPerChannel, 10);
+  assert.equal(cfg.minRelevanceScore, 3);
+  assert.equal(cfg.maxDurationSeconds, 300);
+});
+
+test("getPublishedAtIso prefiere timestamp unix", () => {
+  const iso = getPublishedAtIso({ timestamp: 1766145600, upload_date: "20261219" });
+  assert.equal(iso, new Date(1766145600 * 1000).toISOString());
+  assert.equal(getPublishedAtPrecision({ timestamp: 1766145600 }), "timestamp");
+  assert.equal(getPublishedAtPrecision({ upload_date: "20261219" }), "date");
+});
+
+test("isWithinLastHours acepta vídeos recientes y rechaza antiguos", () => {
+  const now = new Date("2026-12-19T12:00:00Z");
+  const recent = { ok: true };
+  const old = { ok: false };
+  assert.deepEqual({ ok: isWithinLastHours("2026-12-19T11:00:00Z", 24, now).ok }, recent);
+  assert.deepEqual({ ok: isWithinLastHours("2026-12-18T11:59:59Z", 24, now).ok }, old);
+  assert.equal(isWithinLastHours("2026-12-18T12:00:00Z", 24, now).ok, false);
+  assert.equal(isWithinLastHours(null, 24, now).ok, false);
+});
+
+test("loadConfig aplica maxAgeHours por defecto", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-auto-"));
+  const cfgPath = path.join(dir, "channels.json");
+  fs.writeFileSync(cfgPath, JSON.stringify({ channels: [] }));
+  const cfg = loadConfig(cfgPath);
+  assert.equal(cfg.maxAgeHours, 24);
+});
+
+test("loadConfig respeta maxDurationSeconds", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-auto-"));
+  const cfgPath = path.join(dir, "channels.json");
+  fs.writeFileSync(cfgPath, JSON.stringify({ channels: [], maxDurationSeconds: 120 }));
+  const cfg = loadConfig(cfgPath);
+  assert.equal(cfg.maxDurationSeconds, 120);
+});
+
+test("matchTagsInText: basta una palabra del tag en el título", () => {
+  const tags = [
+    { raw: "Donald Trump", norm: normalizeText("Donald Trump"), tokens: uniqueTokens("Donald Trump") },
+    { raw: "Partido Popular", norm: normalizeText("Partido Popular"), tokens: uniqueTokens("Partido Popular") },
+    { raw: "Estados Unidos", norm: normalizeText("Estados Unidos"), tokens: uniqueTokens("Estados Unidos") },
+  ];
+  assert.deepEqual(matchTagsInText("Trump anuncia nuevas medidas", tags), ["Donald Trump"]);
+  assert.deepEqual(matchTagsInText("El partido debate la ley", tags), ["Partido Popular"]);
+  assert.deepEqual(matchTagsInText("Tensión en Estados por aranceles", tags), ["Estados Unidos"]);
+  assert.deepEqual(matchTagsInText("Receta de tortilla", tags), []);
+});

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "newsSourceUrl": "https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json",
+  "titleTagsSourceUrl": "https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json",
+  "maxVideosPerChannel": 30,
+  "minRelevanceScore": 1,
+  "maxAgeHours": 48,
+  "maxDurationSeconds": 150,
+  "channels": [
+    {
+      "name": "Diario AS",
+      "url": "https://www.youtube.com/@diarioas/videos",
+      "enabled": true
+    },
+    {
+      "name": "Europa Press",
+      "url": "https://www.youtube.com/@europapress/videos",
+      "enabled": true
+    }
+  ]
+}

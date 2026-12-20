@@ -25,6 +25,7 @@ import {
   readText,
   resolveSlug,
   round2,
+  scoreSegment,
   secondsToClock,
   slugify,
   tightenEdl,
@@ -58,7 +59,7 @@ function usage() {
   node scripts/reel.mjs ingest --slug <slug> --url <youtube-url> [--brief texto] [--force]
   node scripts/reel.mjs ingest --slug <slug> --file <ruta-video> [--brief texto] [--force]
   node scripts/reel.mjs analyze --slug <slug> [--language es|auto|en|...] [--force]
-  node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode headline-then-captions] [--headline-seconds 3] [--force]
+  node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode captions-only] [--headline-seconds 3] [--force]
   node scripts/reel.mjs select --slug <slug> [--force] [--tighten]
   node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.45] [--min-silence 0.7] [--pad 0.12] [--all] [--dry-run] [--force]
   node scripts/reel.mjs compose --slug <slug> [--force]
@@ -102,6 +103,23 @@ function runOrThrow(cmd, args, opts = {}) {
     throw new Error(`Falló: ${cmd} ${args.join(" ")}\n${msg}`);
   }
   return res;
+}
+
+function runOrThrowTee(cmd, args, opts = {}) {
+  const res = run(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  if (res.status !== 0) {
+    const msg = ((res.stderr || "") + "\n" + (res.stdout || "")).trim();
+    throw new Error(`Falló: ${cmd} ${args.join(" ")}\n${msg}`);
+  }
+  return res;
+}
+
+function ytdlpCookiesArgs() {
+  const cookies = process.env.YTDLP_COOKIES;
+  if (cookies && exists(cookies)) return ["--cookies", cookies];
+  return [];
 }
 
 function which(bin) {
@@ -271,6 +289,27 @@ function cmdIngest(args) {
     const original = path.join(p.sourceDir, `video-original${ext}`);
     fs.copyFileSync(file, original);
     fs.copyFileSync(file, p.sourceMp4);
+    // Asegurar códec compatible con navegador/HyperFrames (AV1/VP9 pueden renderizar en negro).
+    try {
+      const probe = ffprobeJson(p.sourceMp4);
+      const v = (probe.streams || []).find((s) => s.codec_type === "video") || {};
+      const vcodec = String(v.codec_name || "").toLowerCase();
+      if (vcodec && vcodec !== "h264") {
+        console.log(`Fuente local con códec ${vcodec}; transcodificando a H.264/AAC para compatibilidad de render...`);
+        const safeMp4 = path.join(p.sourceDir, "source.h264.mp4");
+        runOrThrow("ffmpeg", [
+          "-y", "-i", p.sourceMp4,
+          "-map", "0:v:0", "-map", "0:a?",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+          "-c:a", "aac", "-b:a", "192k",
+          "-movflags", "+faststart",
+          safeMp4,
+        ], { stdio: "inherit" });
+        fs.renameSync(safeMp4, p.sourceMp4);
+      }
+    } catch (e) {
+      console.warn(`No se pudo verificar/transcodificar códec de fuente local: ${e.message}`);
+    }
     stripMediaMetadata(original);
     stripMediaMetadata(p.sourceMp4);
     metadata = { type: "local", originalFile: file, copiedTo: original, metadataStripped: true };
@@ -282,20 +321,23 @@ function cmdIngest(args) {
     const outAudio = path.join(p.sourceDir, "audio-original.%(ext)s");
 
     console.log("Descargando vídeo (solo vídeo)...");
-    runOrThrow(ytdlp, [
+    runOrThrowTee(ytdlp, [
+      ...ytdlpCookiesArgs(),
       "--no-playlist",
-      "-f", "bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best",
+      // Preferir H.264/AVC para máxima compatibilidad con el renderer de HyperFrames (AV1/VP9 pueden dar vídeo negro).
+      "-f", "bv*[vcodec^=avc1][ext=mp4]/bv*[vcodec^=avc1]/bv*[ext=mp4]/bv*/bestvideo[ext=mp4]/bestvideo/best",
       "-o", outVideo,
       url,
-    ], { stdio: "inherit" });
+    ]);
 
     console.log("Descargando audio...");
-    runOrThrow(ytdlp, [
+    runOrThrowTee(ytdlp, [
+      ...ytdlpCookiesArgs(),
       "--no-playlist",
       "-f", "bestaudio[ext=m4a]/bestaudio/best",
       "-o", outAudio,
       url,
-    ], { stdio: "inherit" });
+    ]);
 
     const videoOriginal = findFirst(p.sourceDir, /^video-original\.(mp4|mkv|webm|mov|m4v)$/);
     const audioOriginal = findFirst(p.sourceDir, /^audio-original\.(m4a|mp3|wav|webm|opus|aac|mp4)$/);
@@ -323,6 +365,29 @@ function cmdIngest(args) {
         "-movflags", "+faststart",
         p.sourceMp4,
       ], { stdio: "inherit" });
+    }
+
+    // Asegurar códec compatible con navegador/HyperFrames (AV1/VP9 pueden renderizar en negro).
+    try {
+      const probe = ffprobeJson(p.sourceMp4);
+      const v = (probe.streams || []).find((s) => s.codec_type === "video") || {};
+      const vcodec = String(v.codec_name || "").toLowerCase();
+      const browserSafe = vcodec === "h264";
+      if (!browserSafe) {
+        console.log(`Fuente con códec ${vcodec || "desconocido"}; transcodificando a H.264/AAC para compatibilidad de render...`);
+        const safeMp4 = path.join(p.sourceDir, "source.h264.mp4");
+        runOrThrow("ffmpeg", [
+          "-y", "-i", p.sourceMp4,
+          "-map", "0:v:0", "-map", "0:a?",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+          "-c:a", "aac", "-b:a", "192k",
+          "-movflags", "+faststart",
+          safeMp4,
+        ], { stdio: "inherit" });
+        fs.renameSync(safeMp4, p.sourceMp4);
+      }
+    } catch (e) {
+      console.warn(`No se pudo verificar/transcodificar códec de fuente: ${e.message}`);
     }
 
     // Eliminar metadatos de archivos multimedia descargados/generados.
@@ -598,11 +663,10 @@ function cmdCaptions(args) {
 
   const analysis = readJson(p.analysisJson, {});
   const from = String(args.from || args.language || analysis.transcriptionLanguage || analysis.sourceLanguage || "auto");
-  const mode = String(args.mode || "headline-then-captions");
+  const sourceIsSpanish = from.toLowerCase() === "es" || from.toLowerCase() === "es-es" || from.toLowerCase().startsWith("es");
+  const mode = String(args.mode || "captions-only");
   const headlineSeconds = args["headline-seconds"] ? Number(args["headline-seconds"]) : 3;
   const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
-
-  const sourceIsSpanish = from.toLowerCase() === "es";
   const items = cues.map((c) => ({
     start: c.start,
     end: c.end,
@@ -623,8 +687,8 @@ function cmdCaptions(args) {
     headlineSeconds,
     needsReview: !sourceIsSpanish,
     note: sourceIsSpanish
-      ? "Subtítulos en el mismo idioma que el audio. Revisa cortes y legibilidad."
-      : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado.",
+      ? "Subtítulos automáticos en español (del audio). Revisa cortes y legibilidad. Sin rótulo de título; solo marca + subtítulos."
+      : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Sin rótulos de título/contexto; solo marca + subtítulos en español.",
     items,
   };
   writeJson(p.captionsJson, captions);
@@ -647,7 +711,7 @@ function cmdCaptions(args) {
 
   console.log(`Subtítulos generados: ${p.captionsJson}`);
   if (!sourceIsSpanish) {
-    console.log("Aviso: el audio parece no ser español. Revisa y traduce `text` en captions.es.json antes de componer/exportar.");
+    console.log("Aviso: el audio parece no ser español. Revisa y traduce `text` en captions.es.json antes de componer/exportar. Los rótulos de titular/contexto se omitirán (se mantiene la marca).");
   }
 }
 
@@ -809,8 +873,9 @@ function cmdCompose(args) {
     return a + ranges.reduce((s, r) => s + (r.end - r.start), 0);
   }, 0));
   const durW = durationWarnings({ clips: selected.map((c) => ({ ...c, selected: true })) });
-  if (total > (TARGET.maxDuration || 120)) {
-    throw new Error(`Duración seleccionada ${total}s supera el máximo ${TARGET.maxDuration}s.`);
+  const maxAllowed = (TARGET.maxDuration || 120) + (TARGET.hardTolerance || 0);
+  if (total > maxAllowed) {
+    throw new Error(`Duración seleccionada ${total}s supera el máximo ${TARGET.maxDuration}s (margen ${TARGET.hardTolerance || 0}s).`);
   }
   if (durW.warnings.length) {
     for (const w of durW.warnings) console.log(`Aviso: ${w}`);
@@ -819,46 +884,53 @@ function cmdCompose(args) {
   // Prefer captions.es.json (artefacto editable) sobre EDL.subtitles; fallback a EDL.
   let captions = exists(p.captionsJson) ? normalizeCaptions(readJson(p.captionsJson))
     : (edl.subtitles ? normalizeCaptions(edl.subtitles) : null);
-  // Si no hay captions y el audio no parece español, generar automáticamente (requiere revisión)
-  if (!captions && exists(p.transcriptJson) && exists(p.analysisJson)) {
-    const analysis = readJson(p.analysisJson, {});
-    const lang = String(analysis.transcriptionLanguage || "es").toLowerCase();
-    if (lang && lang !== "es" && lang !== "auto") {
-      try {
-        const raw = readJson(p.transcriptJson);
-        if (raw && !raw.error) {
-          const words = normalizeTranscript(raw);
-          if (words.length) {
-            const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
-            const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview: true }));
-            captions = { enabled: true, language: "es", sourceLanguage: lang, mode: "headline-then-captions", headlineSeconds: 3, needsReview: true, items };
-            writeJson(p.captionsJson, { version: 1, slug, createdAt: nowIso(), source: path.relative(ROOT, p.sourceMp4), sourceLanguage: lang, language: "es", mode: "headline-then-captions", headlineSeconds: 3, needsReview: true, note: "Generado automáticamente desde transcripción (idioma origen no español). TRADUCE y revisa cada text al español antes de exportar.", items });
-            console.log(`Subtítulos ES generados automáticamente desde transcripción (${lang}). Revisa/traduce en ${p.captionsJson}.`);
-          }
+  // Siempre generar subtítulos si faltan (a partir de la transcripción).
+  if (!captions && exists(p.transcriptJson)) {
+    try {
+      const analysis = readJson(p.analysisJson, {});
+      const lang = String(analysis.transcriptionLanguage || analysis.sourceLanguage || "es").toLowerCase();
+      const isSpanish = !lang || lang === "auto" || lang === "es" || lang === "es-es" || lang.startsWith("es");
+      const raw = readJson(p.transcriptJson);
+      if (raw && !raw.error) {
+        const words = normalizeTranscript(raw);
+        if (words.length) {
+          const cues = buildCaptionCues(words, { maxSeconds: 4, maxChars: 84, gap: 0.7 });
+          const items = cues.map((c) => ({ start: c.start, end: c.end, text: c.text, sourceText: c.sourceText, needsReview: !isSpanish }));
+          captions = { enabled: true, language: "es", sourceLanguage: lang || "es", mode: "captions-only", headlineSeconds: 3, needsReview: !isSpanish, items };
+          writeJson(p.captionsJson, {
+            version: 1, slug, createdAt: nowIso(), source: path.relative(ROOT, p.sourceMp4),
+            sourceLanguage: lang || "es", language: "es", mode: "captions-only", headlineSeconds: 3, needsReview: !isSpanish,
+            note: isSpanish
+              ? "Subtítulos automáticos en español (del audio). Revisa cortes/legibilidad si hace falta."
+              : "IMPORTANTE: traduce cada `text` al español manteniendo sentido y fidelidad. `sourceText` conserva el original. Marca needsReview=false cuando esté revisado. Solo marca + subtítulos.",
+            items,
+          });
+          console.log(isSpanish
+            ? `Subtítulos ES generados automáticamente desde transcripción (${p.captionsJson}).`
+            : `Subtítulos generados automáticamente (${lang}, requiere traducción a español). Revisa/traduce en ${p.captionsJson}.`);
         }
-      } catch (e) {
-        console.warn(`No se pudieron generar subtítulos automáticos: ${e.message}`);
       }
+    } catch (e) {
+      console.warn(`No se pudieron generar subtítulos automáticos: ${e.message}`);
     }
   }
   if (captions?.enabled && captions.needsReview) {
-    console.log("Aviso: los subtítulos están marcados como needsReview=true. Revísalos antes de exportar.");
+    console.log("Aviso: los subtítulos están marcados como needsReview=true. Revísalos/tradúcelos al español antes de exportar.");
   }
 
   ensureDir(p.hfDir);
   ensureDir(p.hfCompositions);
   ensureDir(p.hfAssets);
 
-  // Copy or link source into assets for stable relative path.
+  // Copiar (no symlink) la fuente dentro del proyecto HyperFrames para evitar
+  // renders negros/sin audio cuando HyperFrames omite media fuera del proyecto.
   const assetSource = path.join(p.hfAssets, "source.mp4");
-  const assetIsBrokenLink = fs.existsSync(assetSource) === false && fs.lstatSync(assetSource, { throwIfNoEntry: false });
-  if (assetIsBrokenLink) fs.rmSync(assetSource, { force: true });
+  const assetStat = fs.lstatSync(assetSource, { throwIfNoEntry: false });
+  if (assetStat?.isSymbolicLink()) {
+    fs.rmSync(assetSource, { force: true });
+  }
   if (!exists(assetSource)) {
-    try {
-      fs.symlinkSync(p.sourceMp4, assetSource);
-    } catch {
-      fs.copyFileSync(p.sourceMp4, assetSource);
-    }
+    fs.copyFileSync(p.sourceMp4, assetSource);
   }
   // Asegurar que la fuente de trabajo no conserva metadatos.
   stripMediaMetadata(p.sourceMp4);
@@ -1044,7 +1116,7 @@ function cmdSplit(args) {
   if (!exists(base.analysisJson)) throw new Error(`No existe analysis.json: ${base.analysisJson}. Ejecuta analyze primero.`);
 
   const force = Boolean(args.force);
-  const composeAlso = Boolean(args.export) || args.compose === true || (args.compose === undefined && !args["no-compose"]);
+  const composeAlso = Boolean(args.export) || args.compose === true;
   const doExport = Boolean(args.export);
   const approve = String(args.approve || "");
   const minSeconds = args["min-seconds"] !== undefined ? Number(args["min-seconds"]) : 8;
@@ -1134,8 +1206,8 @@ function cmdSplit(args) {
       duration: seg.duration,
       speaker: "",
       location: "",
-      title: suggestHeadlineFromTranscript(words, seg.start, seg.end) || `Parte ${i + 1}`,
-      headline: suggestHeadlineFromTranscript(words, seg.start, seg.end) || `Parte ${i + 1}`,
+      title: suggestHeadlineFromTranscript(words, seg.start, seg.end) || "",
+      headline: suggestHeadlineFromTranscript(words, seg.start, seg.end) || "",
       titlePosition: "bottom",
       quote: quoteFromTranscript(words, seg.start, seg.end),
       reason: "Segmento generado automáticamente por cambio de plano.",
@@ -1199,13 +1271,24 @@ function quoteFromTranscript(words, start, end) {
 function suggestHeadlineFromTranscript(words, start, end) {
   const text = quoteFromTranscript(words, start, end);
   if (!text || text === "Transcripción no disponible para este tramo.") return null;
-  // reuse suggestHeadline-like logic locally simple
   const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
   const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-  let headline = (sentences[0] || clean).replace(/^["'“”¿¡\s]+/, "").trim();
-  headline = headline.charAt(0).toUpperCase() + headline.slice(1);
-  if (headline.length > 95) headline = headline.slice(0, 92).trim() + "...";
-  return headline;
+  const ranked = (sentences.length ? sentences : [clean]).map((s) => ({ s, score: scoreSegment(s) }));
+  ranked.sort((a, b) => b.score - a.score || a.s.length - b.s.length);
+  for (const cand of ranked) {
+    let phrase = cand.s.replace(/^["'“”¿¡\s]+/, "").replace(/["'”\s]+$/, "").trim();
+    if (!phrase) continue;
+    phrase = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+    if (phrase.length > 90) {
+      const cut = phrase.slice(0, 91);
+      const sep = Math.max(cut.lastIndexOf(", "), cut.lastIndexOf("; "), cut.lastIndexOf(": "), cut.lastIndexOf(" - "));
+      if (sep >= 35) phrase = cut.slice(0, sep).trim();
+    }
+    phrase = phrase.replace(/[,:;\-\s]+$/, "").trim();
+    if (phrase.length >= 12 && phrase.length <= 90) return phrase;
+  }
+  return null;
 }
 
 function cmdMerge(args) {
@@ -1300,6 +1383,23 @@ function exportOne(slug, approve) {
   const render = hyperframes(["render", "--quality", "delivery", "-o", out], { cwd: p.hfDir, stdio: "inherit" });
   if (render.status !== 0) process.exit(render.status || 1);
 
+  // Guardia: detectar renders rotos (p.ej. fuente AV1 no decodificada por el navegador => vídeo negro/sin audio).
+  const renderProbe = ffprobeJson(out);
+  const renderStreams = renderProbe.streams || [];
+  const renderVideo = renderStreams.find((s) => s.codec_type === "video");
+  const renderAudio = renderStreams.find((s) => s.codec_type === "audio");
+  const renderDur = Number(renderProbe.format?.duration || 0);
+  const renderBitrate = Number(renderProbe.format?.bit_rate || 0);
+  const renderIssues = [];
+  if (!renderVideo) renderIssues.push("el render no tiene stream de vídeo");
+  if (!renderAudio) renderIssues.push("el render no tiene stream de audio (posible fuente con códec no compatible con el renderer, p.ej. AV1)");
+  if (renderDur > 0 && renderBitrate > 0 && renderBitrate < 120000) {
+    renderIssues.push(`bitrate sospechosamente bajo (${Math.round(renderBitrate / 1000)} kbps para ${round2(renderDur)}s); posible vídeo negro`);
+  }
+  if (renderIssues.length) {
+    throw new Error(`Render inválido (${slug}): ${renderIssues.join("; ")}. Revisa la fuente/códec y vuelve a componer.`);
+  }
+
   console.log(`[${slug}] Aplicando loudnorm (ffmpeg)...`);
   const loudTmp = out.replace(/\.mp4$/i, ".loudnorm.tmp.mp4");
   try {
@@ -1350,18 +1450,24 @@ function pickUploadFile(p, explicitFile) {
 function buildUploadMetadata({ p, args }) {
   const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
   const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
+  const publishMetaPath = path.join(p.work, "publish-meta.json");
+  const publishMeta = exists(publishMetaPath) ? readJson(publishMetaPath, null) : null;
   const selected = (edl?.clips || []).filter((c) => c.selected);
   const primary = selected[0] || (edl?.clips || [])[0] || null;
 
   const titleArg = args.title ? String(args.title).trim() : "";
   const title =
     titleArg ||
+    (publishMeta?.title && String(publishMeta.title).trim()) ||
     (primary?.headline && String(primary.headline).trim()) ||
     (primary?.title && String(primary.title).trim()) ||
     p.slug;
 
   const descArg = args.description ? String(args.description).trim() : "";
   let description = descArg;
+  if (!description && publishMeta?.description) {
+    description = String(publishMeta.description).trim();
+  }
   if (!description) {
     const lines = [];
     if (primary?.headline) lines.push(String(primary.headline).trim());
@@ -1373,8 +1479,6 @@ function buildUploadMetadata({ p, args }) {
       const q = String(primary.quote).trim();
       if (q) lines.push("", `"${q}"`);
     }
-    if (input?.source?.url) lines.push("", `Fuente: ${input.source.url}`);
-    else if (input?.source?.file) lines.push("", `Fuente: archivo local`);
     lines.push("", "Editado con El Panoramax.");
     description = lines.join("\n").trim();
   }
@@ -1382,7 +1486,9 @@ function buildUploadMetadata({ p, args }) {
   const tagsArg = args.tags ? String(args.tags) : "";
   const tags = tagsArg
     ? tagsArg.split(",").map((t) => t.trim()).filter(Boolean)
-    : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean);
+    : (Array.isArray(publishMeta?.tags) && publishMeta.tags.length
+      ? publishMeta.tags.map((t) => String(t).trim()).filter(Boolean)
+      : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean));
 
   const privacyStatus = String(args.privacy || "private").trim();
   const allowedPrivacy = new Set(["private", "unlisted", "public"]);
@@ -1431,6 +1537,12 @@ async function cmdUpload(args) {
   });
 
   process.stdout.write("\n");
+  const d = new Date(result.uploadedAt || Date.now());
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+  const ytId = String(result.id || "unknown").replace(/[^a-zA-Z0-9_-]/g, "");
+  const stampedReceiptPath = path.join(p.published, `upload-${stamp}-${ytId}.json`);
+
   const receipt = {
     ...result,
     slug,
@@ -1442,16 +1554,19 @@ async function cmdUpload(args) {
     categoryId,
     clientSecretPath: path.relative(ROOT, clientSecretPath),
     tokenPath: path.relative(ROOT, tokenPath),
+    stampedReceipt: path.relative(ROOT, stampedReceiptPath),
   };
   const receiptPath = path.join(p.published, "upload.json");
   ensureDir(p.published);
   writeJson(receiptPath, receipt);
+  writeJson(stampedReceiptPath, receipt);
 
   console.log(`Subida completada.`);
   console.log(`- id: ${result.id}`);
   console.log(`- url: ${result.url}`);
   console.log(`- estado: ${result.privacyStatus}`);
   console.log(`- recibo: ${receiptPath}`);
+  console.log(`- recibo (sellado): ${stampedReceiptPath}`);
   return result;
 }
 
