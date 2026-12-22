@@ -14,6 +14,7 @@ import {
   buildSceneHtml,
   captionsForClip,
   clipDuration,
+  derivePublishTitle,
   detectLanguageFromText,
   durationWarnings,
   ensureDir,
@@ -26,6 +27,7 @@ import {
   readText,
   resolveSlug,
   round2,
+  sanitizePublishTitle,
   scoreSegment,
   secondsToClock,
   slugify,
@@ -120,6 +122,8 @@ function runOrThrowTee(cmd, args, opts = {}) {
 function ytdlpCookiesArgs() {
   const cookies = process.env.YTDLP_COOKIES;
   if (cookies && exists(cookies)) return ["--cookies", cookies];
+  const fallback = path.join(ROOT, "secrets/youtube/cookies.txt");
+  if (exists(fallback)) return ["--cookies", fallback];
   return [];
 }
 
@@ -1006,6 +1010,14 @@ function cmdSelect(args) {
       console.log("\nTighten automático omitido (faltan silences.json o transcript.json).");
     }
   }
+
+  // Refrescar título de publicación en base al clip seleccionado (extractivo, fiel al audio).
+  try {
+    const p2 = pathsFor(slug);
+    refreshPublishTitle({ p: p2, force: Boolean(args["refresh-title"]), reason: "select" });
+  } catch (e) {
+    console.warn(`Aviso: no se pudo refrescar el título de publicación: ${e.message}`);
+  }
 }
 
 function cmdTighten(args) {
@@ -1076,6 +1088,12 @@ function cmdTighten(args) {
   writeText(p.reviewMd, buildReviewMarkdown({ slug, source: next.source, selectedClips: selected, subtitles: next.subtitles || null, silences }));
   console.log(`EDL actualizada: ${p.edlJson}`);
   console.log(`Revisión actualizada: ${p.reviewMd}`);
+
+  try {
+    refreshPublishTitle({ p, force: Boolean(args["refresh-title"]), reason: "tighten" });
+  } catch (e) {
+    console.warn(`Aviso: no se pudo refrescar el título de publicación: ${e.message}`);
+  }
 }
 
 function cmdCompose(args) {
@@ -1476,6 +1494,8 @@ function cmdSplit(args) {
       [base.silencesJson, part.silencesJson],
       [base.scenesJson, part.scenesJson],
       [base.captionsJson, part.captionsJson],
+      [path.join(base.work, "news-context.json"), path.join(part.work, "news-context.json")],
+      [path.join(base.work, "publish-meta.json"), path.join(part.work, "publish-meta.json")],
     ]) {
       if (exists(src) && (!exists(dst) || force)) fs.copyFileSync(src, dst);
     }
@@ -1504,6 +1524,12 @@ function cmdSplit(args) {
     edl.summary.selectedDuration = round2(edl.clips.filter((c) => c.selected).reduce((a, c) => a + clipDuration(c), 0));
     writeJson(part.edlJson, edl);
     writeText(part.reviewMd, buildReviewMarkdown({ slug: partSlug, source: edl.source, selectedClips: edl.clips.filter((c) => c.selected), subtitles: edl.subtitles || null, silences }));
+
+    try {
+      refreshPublishTitle({ p: part, force: true, reason: "split" });
+    } catch (e) {
+      console.warn(`  Aviso: no se pudo refrescar título para ${partSlug}: ${e.message}`);
+    }
 
     manifest.parts.push({
       index: i + 1,
@@ -1782,6 +1808,79 @@ function buildHashtags(tags) {
     .filter(Boolean)));
 }
 
+function readOriginalVideoTitle(p) {
+  const metadata = exists(p.metadataJson) ? readJson(p.metadataJson, null) : null;
+  const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
+  const newsContextPath = path.join(p.work, "news-context.json");
+  const newsContext = exists(newsContextPath) ? readJson(newsContextPath, null) : null;
+  return (
+    (newsContext?.video?.title && String(newsContext.video.title).trim()) ||
+    (metadata?.title && String(metadata.title).trim()) ||
+    (metadata?.fulltitle && String(metadata.fulltitle).trim()) ||
+    (input?.title && String(input.title).trim()) ||
+    ""
+  );
+}
+
+function refreshPublishTitle({ p, force = false, reason = "" } = {}) {
+  const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
+  if (!edl || !Array.isArray(edl.clips)) return null;
+  const selected = edl.clips.filter((c) => c.selected);
+  if (!selected.length) return null;
+
+  const publishMetaPath = path.join(p.work, "publish-meta.json");
+  const publishMeta = exists(publishMetaPath) ? readJson(publishMetaPath, null) : {};
+  const transcriptRaw = exists(p.transcriptJson) ? readJson(p.transcriptJson, null) : null;
+  const transcriptWords = normalizeTranscript(transcriptRaw);
+  const originalTitle = readOriginalVideoTitle(p);
+  const topicTitle = String(publishMeta?.tema || edl?.news?.tema || publishMeta?.topic || "").trim();
+
+  const derived = derivePublishTitle({
+    edl,
+    transcriptWords,
+    originalTitle,
+    topicTitle,
+    slug: p.slug,
+  });
+
+  const current = String(publishMeta?.title || "").trim();
+  const currentNorm = current.toLowerCase();
+  const topicNorm = topicTitle.toLowerCase();
+  const isGenericCurrent = !current || currentNorm === topicNorm || currentNorm === String(p.slug).toLowerCase();
+  const shouldUpdate = force || isGenericCurrent;
+
+  const nextMeta = { ...(publishMeta && typeof publishMeta === "object" ? publishMeta : {}) };
+  if (!nextMeta.title || shouldUpdate) nextMeta.title = derived.title;
+  nextMeta.titleSource = shouldUpdate ? derived.source : (nextMeta.titleSource || "manual-or-existing");
+  nextMeta.titleDerivedAt = nowIso();
+  nextMeta.titleDerivation = {
+    reason: reason || "auto",
+    source: derived.source,
+    originalTitle: derived.originalTitle || "",
+    topicTitle: derived.topicTitle || "",
+    extractiveTitle: derived.extractiveTitle || "",
+    keptExisting: !shouldUpdate,
+  };
+  if (topicTitle && !nextMeta.tema) nextMeta.tema = topicTitle;
+  ensureDir(p.work);
+  writeJson(publishMetaPath, nextMeta);
+
+  // Sincronizar projectTitle en EDL solo si era genérico/ausente o se fuerza.
+  const edlProjectTitle = String(edl.projectTitle || "").trim();
+  const edlGeneric = !edlProjectTitle || edlProjectTitle.toLowerCase() === topicNorm;
+  if (force || edlGeneric) {
+    edl.projectTitle = nextMeta.title;
+    edl.projectTitleSource = nextMeta.titleSource;
+    writeJson(p.edlJson, edl);
+  }
+
+  const changed = current !== nextMeta.title;
+  console.log(`Título publicación: "${nextMeta.title}"${changed ? " (actualizado)" : " (conservado)"} [${nextMeta.titleSource}]`);
+  if (derived.topicTitle && derived.topicTitle !== nextMeta.title) console.log(`Tema (contexto): "${derived.topicTitle}"`);
+  if (derived.originalTitle && derived.originalTitle !== nextMeta.title) console.log(`Título original: "${derived.originalTitle}"`);
+  return { ...derived, title: nextMeta.title, changed, publishMetaPath };
+}
+
 function buildUploadMetadata({ p, args }) {
   const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
   const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
@@ -1791,11 +1890,18 @@ function buildUploadMetadata({ p, args }) {
   const primary = selected[0] || (edl?.clips || [])[0] || null;
 
   const titleArg = args.title ? String(args.title).trim() : "";
+  const topicTitle = String(publishMeta?.tema || edl?.news?.tema || "").trim();
+  const metaTitle = publishMeta?.title ? String(publishMeta.title).trim() : "";
+  const primaryHeadline = primary?.headline ? String(primary.headline).trim() : (primary?.title ? String(primary.title).trim() : "");
+  const metaIsTopic = metaTitle && topicTitle && metaTitle.toLowerCase() === topicTitle.toLowerCase();
+  const headlineIsTopic = primaryHeadline && topicTitle && primaryHeadline.toLowerCase() === topicTitle.toLowerCase();
   const title =
     titleArg ||
-    (publishMeta?.title && String(publishMeta.title).trim()) ||
-    (primary?.headline && String(primary.headline).trim()) ||
-    (primary?.title && String(primary.title).trim()) ||
+    (primaryHeadline && !headlineIsTopic ? primaryHeadline : "") ||
+    (metaTitle && !metaIsTopic ? metaTitle : "") ||
+    metaTitle ||
+    primaryHeadline ||
+    topicTitle ||
     p.slug;
 
   const tagsArg = args.tags ? String(args.tags) : "";

@@ -210,11 +210,11 @@ Configura canales en `config/youtube-channels.json` y ejecuta:
 # automático con intervalo personalizado (segundos)
 ./script/run-automation.sh --watch --interval 1800
 
-# con cookies de YouTube (opcional, evita bloqueos)
-./script/run-automation.sh --once --cookies secrets/youtube/cookies.txt
+# override explícito de cookies (opcional)
+./script/run-automation.sh --once --cookies /ruta/otra-cookies.txt
 ```
 
-- `--cookies <ruta>`: pasa cookies a `yt-dlp` para evitar bloqueos/verificación de YouTube. Si no se indica, el flujo se ejecuta sin cookies.
+- `--cookies <ruta>`: ruta de cookies para `yt-dlp` (override). Si no se indica, se usa por defecto `secrets/youtube/cookies.txt` cuando existe (recomendado para evitar bloqueos/verificación de YouTube). Si no hay cookies disponibles, se ejecuta sin cookies.
 
 El trigger detecta vídeos nuevos en los canales configurados, filtra por título o descripción (debe contener al menos un tag de `titleTagsSourceUrl`, por defecto `tags_top30.json` de News_Intelligence), los relaciona con `tags_noticias` de `analisis_noticias.json`, encola en FIFO y prepara la edición hasta `compose`/revisión. Solo entran vídeos publicados hace menos de 24 horas (`maxAgeHours` en `config/youtube-channels.json`; se comprueba al detectar y antes de procesar). Si hay coincidencia con noticia, usa `tema` como título y `contexto` como descripción. Por defecto no exporta/publica; puede hacerlo en foreground con aprobaciones explícitas:
 

@@ -1,5 +1,10 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "../..");
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024, ...opts });
@@ -10,6 +15,8 @@ function run(cmd, args, opts = {}) {
 function ytdlpCookiesArgs() {
   const cookies = process.env.YTDLP_COOKIES;
   if (cookies && fs.existsSync(cookies)) return ["--cookies", cookies];
+  const fallback = path.join(ROOT, "secrets/youtube/cookies.txt");
+  if (fs.existsSync(fallback)) return ["--cookies", fallback];
   return [];
 }
 

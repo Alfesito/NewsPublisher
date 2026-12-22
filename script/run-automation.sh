@@ -66,8 +66,9 @@ CONFIG_PATH="${CONFIG_PATH:-$ROOT_DIR/config/youtube-channels.json}"
 LOG_DIR="$ROOT_DIR/reels/automation/logs"
 mkdir -p "$LOG_DIR"
 
-# Cookies de YouTube para yt-dlp (opcional). Solo se usan si se pasan por parámetro.
+# Cookies de YouTube para yt-dlp. Por defecto usa secrets/youtube/cookies.txt si existe.
 YTDLP_COOKIES="${YTDLP_COOKIES:-}"
+YTDLP_COOKIES_EXPLICIT=false
 
 INTERVAL_SECONDS=3600
 WATCH=false
@@ -98,6 +99,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --cookies)
       YTDLP_COOKIES="${2:-}"
+      YTDLP_COOKIES_EXPLICIT=true
       if [[ -z "$YTDLP_COOKIES" ]]; then
         echo "[automation] Error: --cookies requiere una ruta." >&2
         exit 1
@@ -123,18 +125,31 @@ if [[ -z "$NODE_BIN_RESOLVED" ]]; then
 fi
 echo "[automation] Node: $NODE_BIN_RESOLVED ($("$NODE_BIN_RESOLVED" -v 2>/dev/null || echo desconocido))"
 
+COOKIES_SOURCE="--cookies"
+if [[ -z "$YTDLP_COOKIES" ]]; then
+  DEFAULT_YTDLP_COOKIES="$ROOT_DIR/secrets/youtube/cookies.txt"
+  if [[ -f "$DEFAULT_YTDLP_COOKIES" ]]; then
+    YTDLP_COOKIES="$DEFAULT_YTDLP_COOKIES"
+    COOKIES_SOURCE="default"
+  fi
+fi
+
 if [[ -n "$YTDLP_COOKIES" ]]; then
   if [[ -f "$YTDLP_COOKIES" ]]; then
     YTDLP_COOKIES="$(cd "$(dirname "$YTDLP_COOKIES")" && pwd)/$(basename "$YTDLP_COOKIES")"
     export YTDLP_COOKIES
-    echo "[automation] Cookies YouTube: $YTDLP_COOKIES"
+    if [[ "$COOKIES_SOURCE" == "default" ]]; then
+      echo "[automation] Cookies YouTube: $YTDLP_COOKIES (default; usa --cookies para override)"
+    else
+      echo "[automation] Cookies YouTube: $YTDLP_COOKIES"
+    fi
   else
     echo "[automation] Error: no existe el archivo de cookies: $YTDLP_COOKIES" >&2
     exit 1
   fi
 else
   unset YTDLP_COOKIES || true
-  echo "[automation] Cookies YouTube: no (sin parámetro --cookies)"
+  echo "[automation] Cookies YouTube: no (no se encontró $ROOT_DIR/secrets/youtube/cookies.txt; pasa --cookies <ruta>)"
 fi
 
 if ! command -v yt-dlp >/dev/null 2>&1; then

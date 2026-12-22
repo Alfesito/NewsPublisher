@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "./logger.mjs";
 import { acquireLock, createQueueStore, createStateStore } from "./state.mjs";
-import { buildNewsIndex, loadNews, loadTitleGateTags, matchTagsInText } from "./news-tags.mjs";
+import { buildNewsIndex, loadNews, loadTitleGateTags, matchTagsInText, normalizeText } from "./news-tags.mjs";
 import { fetchVideoDetails, isWithinLastHours, listChannelVideos, normalizeEntry, parseYyyymmdd } from "./youtube-discovery.mjs";
 import { rankNewsForVideo } from "./relevance.mjs";
 import { enqueueVideo, markQueueItem, nextQueued, queueSummary } from "./queue.mjs";
@@ -78,7 +78,7 @@ export function loadConfig(configPath) {
     newsSourceUrl: cfg.newsSourceUrl || "https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json",
     titleTagsSourceUrl: cfg.titleTagsSourceUrl || "https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json",
     maxVideosPerChannel: Number(cfg.maxVideosPerChannel || 10),
-    minRelevanceScore: Number.isFinite(rawMinRelevanceScore) ? Math.max(3, rawMinRelevanceScore) : 3,
+    minRelevanceScore: Number.isFinite(rawMinRelevanceScore) ? Math.max(3, rawMinRelevanceScore) : 6,
     maxAgeHours: Number.isFinite(maxAgeHours) && maxAgeHours > 0 ? maxAgeHours : 24,
     maxDurationSeconds: Number.isFinite(maxDurationSeconds) && maxDurationSeconds > 0 ? maxDurationSeconds : 300,
     autoCompose: cfg.autoCompose !== false,
@@ -187,10 +187,21 @@ function writeNewsArtifacts({ slug, news, video, match }) {
   ensureDir(workDir);
   ensureDir(incomingDir);
 
+  const publishMetaPath = path.join(workDir, "publish-meta.json");
+  const existingMeta = readJson(publishMetaPath, null);
   const publishMeta = buildPublishMeta({ news, video });
+  // Preservar título específico ya derivado del clip (no pisar con el tema genérico).
+  const existingTitle = String(existingMeta?.title || "").trim();
+  const temaNorm = String(news.tema || "").trim().toLowerCase();
+  if (existingTitle && existingTitle.toLowerCase() !== temaNorm) {
+    publishMeta.title = existingTitle;
+    if (existingMeta?.titleSource) publishMeta.titleSource = existingMeta.titleSource;
+    if (existingMeta?.titleDerivedAt) publishMeta.titleDerivedAt = existingMeta.titleDerivedAt;
+    if (existingMeta?.titleDerivation) publishMeta.titleDerivation = existingMeta.titleDerivation;
+  }
   const context = newsContextPayload({ news, match, video });
   writeJson(path.join(workDir, "news-context.json"), context);
-  writeJson(path.join(workDir, "publish-meta.json"), publishMeta);
+  writeJson(publishMetaPath, publishMeta);
 
   const briefPath = path.join(incomingDir, "brief.md");
   const brief = [
@@ -221,8 +232,13 @@ function writeNewsArtifacts({ slug, news, video, match }) {
       matchedTags: (match.matchedTags || []).map((t) => t.tag),
       score: match.score,
     };
-    // Put tema as visible top-level project title hint (non-breaking extra field).
-    edl.projectTitle = news.tema;
+    // Mantener tema como contexto. No sobreescribir un título ya derivado/específico del clip.
+    const currentTitle = String(edl.projectTitle || "").trim();
+    const temaNorm = String(news.tema || "").trim().toLowerCase();
+    const preferredTitle = String(publishMeta.title || news.tema || "").trim();
+    if (!currentTitle || currentTitle.toLowerCase() === temaNorm) {
+      edl.projectTitle = preferredTitle;
+    }
     edl.projectDescription = publishMeta.description;
     writeJson(edlPath, edl);
   }
@@ -303,15 +319,16 @@ export async function discoverAndQueue(opts) {
       let videoMeta = video;
       let detailsFetched = false;
 
+      const gateOpts = { allowGeneric: false, minScore: 2 };
       const titleText = String(videoMeta.title || "").trim();
-      const titleTagHits = titleText ? matchTagsInText(titleText, titleGateTags) : [];
-      let descTagHits = [];
+      const titleTagMatches = titleText ? matchTagsInText(titleText, titleGateTags, gateOpts) : [];
+      let descTagMatches = [];
       if (videoMeta.description) {
-        descTagHits = matchTagsInText(String(videoMeta.description), titleGateTags);
+        descTagMatches = matchTagsInText(String(videoMeta.description), titleGateTags, gateOpts);
       }
 
-      let gateMatchedTags = [...new Set([...titleTagHits, ...descTagHits])];
-      let gateMatchSource = [titleTagHits.length ? "title" : null, descTagHits.length ? "description" : null].filter(Boolean);
+      let gateMatchedTags = [...new Set([...titleTagMatches, ...descTagMatches].map((m) => m.raw).filter(Boolean))];
+      let gateMatchSource = [titleTagMatches.length ? "title" : null, descTagMatches.length ? "description" : null].filter(Boolean);
 
       // Si no hay match y no teníamos descripción, obtener detalles para precheck por descripción.
       if (gateMatchedTags.length === 0 && !videoMeta.description) {
@@ -320,9 +337,9 @@ export async function discoverAndQueue(opts) {
           const enriched = normalizeEntry(details, channel.url);
           videoMeta = { ...videoMeta, ...enriched, title: enriched.title || videoMeta.title, description: enriched.description || videoMeta.description };
           detailsFetched = true;
-          descTagHits = videoMeta.description ? matchTagsInText(String(videoMeta.description), titleGateTags) : [];
-          gateMatchedTags = [...new Set([...titleTagHits, ...descTagHits])];
-          gateMatchSource = [titleTagHits.length ? "title" : null, descTagHits.length ? "description" : null].filter(Boolean);
+          descTagMatches = videoMeta.description ? matchTagsInText(String(videoMeta.description), titleGateTags, gateOpts) : [];
+          gateMatchedTags = [...new Set([...titleTagMatches, ...descTagMatches].map((m) => m.raw).filter(Boolean))];
+          gateMatchSource = [titleTagMatches.length ? "title" : null, descTagMatches.length ? "description" : null].filter(Boolean);
         } catch (err) {
           log.warn("No se pudo obtener detalles para precheck de tags; se continúa con lo disponible", { videoId: video.videoId, url: video.url, error: err.message });
         }
@@ -407,8 +424,21 @@ export async function discoverAndQueue(opts) {
       const match = rankNewsForVideo(videoMeta, newsIndex, { minScore: cfg.minRelevanceScore });
 
       if (!match.best) {
-        state.videos[videoMeta.videoId] = { ...baseState, status: "ignored", reason: "sin-coincidencias-tags" };
-        log.info("Vídeo ignorado (sin coincidencias)", { videoId: videoMeta.videoId, title: videoMeta.title });
+        const borderline = match.borderlineBest;
+        if (borderline) {
+          state.videos[videoMeta.videoId] = {
+            ...baseState,
+            status: "needs_review",
+            reason: "evidencia-insuficiente",
+            score: borderline.score,
+            candidates: match.ranked,
+            matchedTags: (borderline.matchedTags || []).map((t) => t.tag),
+          };
+          log.warn("Vídeo requiere revisión (score sin evidencia suficiente)", { videoId: videoMeta.videoId, title: videoMeta.title, tema: borderline.tema, score: borderline.score, anchorInTitleOrDesc: borderline.anchorInTitleOrDesc, nonGeneric: borderline.nonGenericMatchCount });
+        } else {
+          state.videos[videoMeta.videoId] = { ...baseState, status: "ignored", reason: "sin-coincidencias-tags" };
+          log.info("Vídeo ignorado (sin coincidencias)", { videoId: videoMeta.videoId, title: videoMeta.title });
+        }
         continue;
       }
 
@@ -419,8 +449,9 @@ export async function discoverAndQueue(opts) {
           reason: "coincidencia-ambigua",
           score: match.best.score,
           candidates: match.ranked,
+          matchedTags: (match.best.matchedTags || []).map((t) => t.tag),
         };
-        log.warn("Vídeo requiere revisión (coincidencia ambigua)", { videoId: videoMeta.videoId, title: videoMeta.title, best: match.best.tema, score: match.best.score });
+        log.warn("Vídeo requiere revisión (coincidencia ambigua)", { videoId: videoMeta.videoId, title: videoMeta.title, best: match.best.tema, second: match.second?.tema || null, score: match.best.score });
         continue;
       }
 
@@ -768,17 +799,45 @@ export async function processQueue(opts) {
       // 2b) Re-score with transcript
       const transcriptText = loadTranscriptText(item.slug);
       const rematch = rankNewsForVideo(video, newsIndex, { minScore: cfg.minRelevanceScore, transcriptText });
-      const finalMatch = rematch.best && rematch.best.news.id === news.id ? rematch.best : rematch.best || { score: item.score, matchedTags: (item.matchedTags || []).map((t) => ({ tag: t })) };
-      if (rematch.best && rematch.best.news.id !== news.id && rematch.best.score > (item.score || 0) + 2) {
+      const sameNews = rematch.best && rematch.best.news.id === news.id ? rematch.best : null;
+      const differentNews = rematch.best && rematch.best.news.id !== news.id ? rematch.best : null;
+
+      if (differentNews && differentNews.score > (item.score || 0) + 2) {
         cleanupSlugArtifacts(item.slug, log);
-        markQueueItem(queue, item.videoId, { status: "needs_review", error: `La transcripción sugiere otra noticia: ${rematch.best.tema}` });
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: `La transcripción sugiere otra noticia: ${differentNews.tema}` });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
         queueStore.save(queue); stateStore.save(state);
-        log.warn("Vídeo requiere revisión tras transcripción (carpetas limpiadas)", { slug: item.slug, suggested: rematch.best.tema });
+        log.warn("Vídeo requiere revisión tras transcripción (carpetas limpiadas)", { slug: item.slug, suggested: differentNews.tema, score: differentNews.score });
         results.push({ slug: item.slug, status: "needs_review" });
         processed++;
         continue;
       }
+
+      if (rematch.ambiguous) {
+        cleanupSlugArtifacts(item.slug, log);
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: `Coincidencia ambigua tras transcripción: ${rematch.best?.tema || "?"}` });
+        if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
+        queueStore.save(queue); stateStore.save(state);
+        log.warn("Vídeo requiere revisión tras transcripción (ambigua, carpetas limpiadas)", { slug: item.slug, best: rematch.best?.tema, second: rematch.second?.tema, score: rematch.best?.score });
+        results.push({ slug: item.slug, status: "needs_review" });
+        processed++;
+        continue;
+      }
+
+      if (!sameNews) {
+        // No supera la evidencia mínima con la noticia esperada tras analizar/transcribir.
+        const borderline = rematch.borderlineBest && rematch.borderlineBest.news.id === news.id ? rematch.borderlineBest : null;
+        cleanupSlugArtifacts(item.slug, log);
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: borderline ? "Evidencia insuficiente tras transcripción" : "La transcripción no confirma la noticia asociada" });
+        if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
+        queueStore.save(queue); stateStore.save(state);
+        log.warn("Vídeo requiere revisión tras transcripción (evidencia insuficiente, carpetas limpiadas)", { slug: item.slug, news: news.tema, borderlineScore: borderline?.score ?? null });
+        results.push({ slug: item.slug, status: "needs_review" });
+        processed++;
+        continue;
+      }
+
+      const finalMatch = sameNews;
 
       // 3) Select
       const edlPath = path.join(ROOT, "reels", "work", item.slug, "edit-decision-list.json");

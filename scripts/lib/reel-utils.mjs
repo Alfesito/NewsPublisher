@@ -434,6 +434,130 @@ export function suggestHeadline(text) {
   return toShortPhrase(text, 90) || "";
 }
 
+function normalizeSpaces(s) {
+  return String(s || "").replace(/\s+/g, " ").trim();
+}
+
+function normalizeText(s) {
+  return String(s || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function sanitizePublishTitle(text, max = 100) {
+  let t = normalizeSpaces(text)
+    .replace(/^["'“”¿¡\s]+/, "")
+    .replace(/["'”\s]+$/, "")
+    .replace(/\s*[|·•]\s*(El Panoramax|Reel|Shorts?)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return "";
+  // recorte suave por separador natural
+  if (t.length > max) {
+    const cut = t.slice(0, max + 1);
+    const sep = Math.max(cut.lastIndexOf(" | "), cut.lastIndexOf(" - "), cut.lastIndexOf(": "), cut.lastIndexOf("; "), cut.lastIndexOf(", "));
+    if (sep >= 35) t = cut.slice(0, sep).trim();
+    else t = cut.slice(0, max).trim();
+  }
+  t = t.replace(/[,:;\-\s]+$/, "").trim();
+  if (t.length > 0) t = t.charAt(0).toUpperCase() + t.slice(1);
+  return t;
+}
+
+function transcriptTextForRanges(words, ranges) {
+  const rangesNorm = (Array.isArray(ranges) ? ranges : [])
+    .map((r) => ({ start: Number(r.start) || 0, end: Number(r.end) || 0 }))
+    .filter((r) => r.end > r.start);
+  if (!rangesNorm.length) return "";
+  return (words || [])
+    .filter((w) => rangesNorm.some((r) => Number(w.end) > r.start && Number(w.start) < r.end))
+    .map((w) => String(w.text || ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenizeForTitleMatch(text) {
+  const stop = new Set(["para","como","pero","este","esta","esto","estos","estas","cuando","porque","sobre","desde","entre","hasta","donde","tambien","también","solo","sólo","tiene","tienen","hacer","dice","dijo","ante","tras","unos","unas","ellos","ellas","seria","sería","muy","mas","más","menos","aqui","aquí","alla","allí","cada","todo","toda","todos","todas","otra","otro","otros","otras"]);
+  return Array.from(new Set(normalizeText(text).split(" ").filter((t) => t.length >= 4 && !stop.has(t))));
+}
+
+function titleSpecificityScore(title) {
+  const t = normalizeSpaces(title);
+  if (!t) return -1;
+  const tokens = tokenizeForTitleMatch(t);
+  const hasNumber = /\d/.test(t) ? 1 : 0;
+  const hasNameLike = /\b[A-ZÁÉÍÓÚÑ][a-záéíóúñüÜ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñüÜ]+)+/.test(t) ? 1.5 : 0;
+  const lenScore = Math.min(2, t.length / 40);
+  return tokens.length + hasNumber + hasNameLike + lenScore;
+}
+
+export function derivePublishTitle({ edl = null, transcriptWords = [], originalTitle = "", topicTitle = "", slug = "" } = {}) {
+  const topic = sanitizePublishTitle(topicTitle || "", 100);
+  const original = sanitizePublishTitle(originalTitle || "", 100);
+  const selected = Array.isArray(edl?.clips) ? edl.clips.filter((c) => c && c.selected) : [];
+  const primary = selected[0] || null;
+
+  // 1) Si el usuario ya curó un headline/título en la EDL y no es genérico, respetarlo.
+  const curated = sanitizePublishTitle(primary?.headline || primary?.title || "", 100);
+  const curatedIsTopic = topic && curated && normalizeText(curated) === normalizeText(topic);
+
+  // 2) Titular extractivo desde lo que realmente se dice en el clip seleccionado.
+  let extractive = "";
+  if (primary) {
+    const ranges = Array.isArray(primary.ranges) && primary.ranges.length
+      ? primary.ranges
+      : (typeof primary.start === "number" && typeof primary.end === "number" ? [{ start: primary.start, end: primary.end }] : []);
+    const clipText = transcriptTextForRanges(transcriptWords, ranges) || normalizeSpaces(primary.quote || "");
+    extractive = sanitizePublishTitle(suggestHeadline(clipText) || suggestTitle(clipText) || "", 100);
+  }
+
+  // 3) Base "título original del vídeo" + ajuste por especificidad del clip.
+  // Regla: priorizar un título con sentido y fiel al clip; usar el título original como base
+  // cuando ya encaja o cuando no hay señal extractiva fiable.
+  const originalTokens = new Set(tokenizeForTitleMatch(original));
+  const extractiveTokens = tokenizeForTitleMatch(extractive);
+  const originalMatchesClip = extractiveTokens.length
+    ? extractiveTokens.filter((t) => originalTokens.has(t)).length >= Math.min(2, extractiveTokens.length)
+    : false;
+
+  let title = "";
+  let source = "fallback";
+
+  if (curated && !curatedIsTopic) {
+    title = curated;
+    source = "edl";
+  } else if (extractive && (!original || !originalMatchesClip || titleSpecificityScore(extractive) >= titleSpecificityScore(original) + 0.5)) {
+    // El clip es más específico: usar extractivo (fiel al audio), que es "modificación" respecto al título original genérico.
+    title = extractive;
+    source = "clip-transcript";
+  } else if (original) {
+    title = original;
+    source = "original-video-title";
+  } else if (extractive) {
+    title = extractive;
+    source = "clip-transcript";
+  } else if (topic) {
+    title = topic;
+    source = "news-topic";
+  } else {
+    title = sanitizePublishTitle(String(slug || "").replace(/[-_]+/g, " "), 100) || "Reel";
+    source = "slug";
+  }
+
+  return {
+    title,
+    source,
+    topicTitle: topic,
+    originalTitle: original,
+    extractiveTitle: extractive,
+  };
+}
+
 export function suggestSpeakerFromMetadata(metadata) {
   if (!metadata || typeof metadata !== "object") return { speaker: "Interlocutor desconocido", confidence: "baja" };
   const title = String(metadata.title || "");
@@ -649,28 +773,75 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         const lastHoldEnd = Math.min(maxEnd, nextCueStart - 0.04, Math.max(cue.end, cue.end + 0.45));
 
         // Reveal palabra por palabra: un clip por paso, acumulando palabras.
+        // Importante: los clips comparten posición/z-index, así que NO pueden solaparse.
+        const frameGap = 1 / TARGET.fps; // 1 frame a 30fps
+        const steps = [];
         for (let wi = 0; wi < words.length; wi++) {
           const w = words[wi];
-          const stepStart = Math.max(cue.start, Number(w.start) || cue.start);
           const next = words[wi + 1];
+          let stepStart = Math.max(cue.start, Number(w.start) || cue.start);
           let stepEnd = next
             ? Math.max(stepStart + 0.12, Number(next.start) || Number(w.end) || stepStart + 0.25)
             : Math.max(cue.end, lastHoldEnd);
           if (wi === words.length - 1) stepEnd = Math.max(stepEnd, lastHoldEnd, cue.end);
-          const hardEnd = next ? Math.min(cue.end, maxEnd) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - 0.04));
+          const hardEnd = next
+            ? Math.min(cue.end, maxEnd, Math.max(stepStart + frameGap, (Number(next.start) || stepStart + frameGap) - frameGap))
+            : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
           stepEnd = Math.min(stepEnd, hardEnd);
-          if (stepEnd <= stepStart) stepEnd = Math.min(hardEnd, Math.max(stepStart + 0.12, cue.end));
-          const stepDur = round2(stepEnd - stepStart);
-          if (stepDur < 0.08) continue;
+          if (stepEnd <= stepStart) stepEnd = Math.min(hardEnd, stepStart + frameGap);
+          steps.push({ wi, stepStart, stepEnd, hardEnd });
+        }
+
+        // Segunda pasada: garantizar no solape entre pasos consecutivos.
+        for (let i = 0; i < steps.length - 1; i++) {
+          const cur = steps[i];
+          const nxt = steps[i + 1];
+          const maxEndByNext = nxt.stepStart - frameGap;
+          if (cur.stepEnd > maxEndByNext) cur.stepEnd = Math.max(cur.stepStart + 0.02, maxEndByNext);
+        }
+        // Ajuste final por límites.
+        for (let i = 0; i < steps.length; i++) {
+          const cur = steps[i];
+          const nextStep = steps[i + 1];
+          const cap = nextStep ? (nextStep.stepStart - frameGap) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
+          if (cur.stepEnd > cap) cur.stepEnd = cap;
+          if (cur.stepStart >= cur.stepEnd) {
+            const minEnd = cur.stepStart + 0.02;
+            if (!nextStep || minEnd <= nextStep.stepStart - frameGap) cur.stepEnd = Math.min(cap, minEnd);
+            else cur.stepEnd = cur.stepStart; // se omite
+          }
+        }
+
+        let prevEnd = -1;
+        for (let i = 0; i < steps.length; i++) {
+          const { wi } = steps[i];
+          let { stepStart, stepEnd } = steps[i];
+          const nextStep = steps[i + 1];
+          if (prevEnd >= 0 && stepStart < prevEnd + frameGap) stepStart = round2(prevEnd + frameGap);
+          if (stepStart < cue.start) stepStart = cue.start;
+          const cap = nextStep ? (nextStep.stepStart - frameGap) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
+          if (stepEnd > cap) stepEnd = cap;
+          if (stepEnd <= stepStart) continue;
+
+          let startR = round2(stepStart);
+          let endR = round2(stepEnd);
+          if (endR <= startR) endR = round2(startR + 0.02);
+          if (nextStep) {
+            const nextStartR = round2(Math.max(nextStep.stepStart, startR + 0.02));
+            if (endR > round2(nextStartR - 0.01)) endR = round2(Math.max(startR + 0.02, nextStartR - 0.04));
+          }
+          const stepDur = round2(endR - startR);
+          if (stepDur < 0.02) continue;
 
           const renderedWords = words.map((ww, idx) => {
             const cls = idx < wi ? "word shown" : idx === wi ? "word active" : "word pending";
             return `<span class="${cls}">${escapeHtml(ww.text)}</span>`;
           }).join(" ");
 
-          blocks.push(`      <div id="${cueId}-w${wi + 1}" class="clip caption-cue caption-reveal" data-start="${round2(stepStart)}" data-duration="${stepDur}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
+          blocks.push(`      <div id="${cueId}-w${wi + 1}" class="clip caption-cue caption-reveal" data-start="${startR}" data-duration="${stepDur}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
         <div class="caption-inner"><p class="caption-text">${renderedWords}</p></div>
       </div>`);
+          prevEnd = startR + stepDur;
         }
       }
     }

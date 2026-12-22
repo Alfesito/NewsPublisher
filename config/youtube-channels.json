@@ -3,7 +3,7 @@
   "newsSourceUrl": "https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json",
   "titleTagsSourceUrl": "https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json",
   "maxVideosPerChannel": 30,
-  "minRelevanceScore": 5,
+  "minRelevanceScore": 6,
   "maxAgeHours": 24,
   "maxDurationSeconds": 300,
   "channels": [

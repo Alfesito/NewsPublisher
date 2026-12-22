@@ -30,9 +30,9 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 
 - Configuración de canales: `config/youtube-channels.json`.
 - Fuente de temáticas/noticias: `https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json` (`tags_noticias`, `tema`, `contexto`).
-- Filtro de título/descripción (gate): el título o la descripción del vídeo debe contener al menos una palabra de algún tag de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config). Si no coincide, se ignora antes de encolar.
-- Matching vídeo-noticia: se compara el vídeo (título/descripción y, tras analizar, transcripción) con las noticias por tags/tema; solo se encola si supera `minRelevanceScore` (mínimo 3). Si la coincidencia es ambigua, queda en `needs_review`.
-- Si tras analizar/transcribir se descarta el vídeo (p. ej. la transcripción apunta a otra noticia), no se dejan carpetas del slug en `reels/incoming`, `reels/work` ni `reels/published`.
+- Filtro de título/descripción (gate): el título o la descripción del vídeo debe coincidir de forma **estricta** con al menos un tag específico (no genérico) de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config): frase exacta por límites de palabra o todos los tokens significativos del tag. Si no coincide, se ignora antes de encolar.
+- Matching vídeo-noticia: se compara el vídeo (título/descripción y, tras analizar, transcripción) con las noticias por tags/tema. Solo se encola si supera `minRelevanceScore` (config, por defecto 6; mínimo 3) **y** hay evidencia suficiente: al menos una ancla específica en título/descripción, o 2+ evidencias específicas fuertes. Si la coincidencia es ambigua, borderline o la transcripción no confirma, queda en `needs_review`.
+- Si tras analizar/transcribir se descarta el vídeo (p. ej. la transcripción apunta a otra noticia, o no confirma evidencia suficiente), no se dejan carpetas del slug en `reels/incoming`, `reels/work` ni `reels/published`.
 - Ejecución: `./script/run-automation.sh` (lógica en `src/automation/`).
 - Frecuencia: pasar `--watch` (o `--interval 3600`, por defecto 3600s = 1 hora). Para una sola ejecución usar `--once`.
 - Solo entran al flujo vídeos publicados hace menos de 24 horas (`maxAgeHours` en config; se valida al detectar y antes de procesar la cola).
