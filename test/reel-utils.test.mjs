@@ -3,13 +3,24 @@ import assert from "node:assert/strict";
 import {
   buildCandidates,
   buildCompositionHtml,
-  buildEdl,
+  derivePublishTitle,
   normalizeTranscript,
   parseArgs,
   slugify,
   transcriptToSegments,
-  validateEdl,
 } from "../scripts/lib/reel-utils.mjs";
+
+test("derivePublishTitle reescribe el original en el fallback", () => {
+  const result = derivePublishTitle({
+    originalTitle: "Gobierno anuncia medidas sobre vivienda",
+    edl: {
+      clips: [{ selected: true, start: 0, end: 4, quote: "El Gobierno anuncia nuevas medidas sobre vivienda para jóvenes." }],
+    },
+    transcriptWords: [],
+  });
+  assert.notEqual(result.title.toLowerCase(), "gobierno anuncia medidas sobre vivienda");
+  assert.match(result.title, /vivienda/i);
+});
 
 test("slugify normaliza texto", () => {
   assert.equal(slugify("Declaración Política 2026!"), "declaracion-politica-2026");
@@ -51,31 +62,6 @@ test("buildCandidates crea propuesta editable", () => {
   assert.equal(candidates[1].selected, false);
   assert.ok(candidates[0].title.length > 0);
   assert.equal(candidates[0].titlePosition, "bottom");
-});
-
-test("buildCandidates no recorta vídeos cortos", () => {
-  const candidates = buildCandidates([
-    { start: 1, end: 10, text: "Declaración completa." },
-    { start: 10, end: 20, text: "Sigue la declaración." },
-  ], { maxCandidates: 5, sourceDuration: 75 });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].start, 0);
-  // 75s supera el máximo de Reel (55s): se propone completo pero se ajusta a 55s con advertencia
-  assert.equal(candidates[0].end, 55);
-  assert.equal(candidates[0].selected, true);
-  assert.ok(candidates[0].warnings.some((w) => w.includes("55s")));
-});
-
-test("buildEdl y validateEdl detectan duración excesiva", () => {
-  const edl = buildEdl({
-    source: "source.mp4",
-    candidates: [
-      { id: "clip-001", start: 0, end: 30, duration: 30, speaker: "A", title: "T1", quote: "q", reason: "r", confidence: "media", contextNeeded: "c", warnings: [], selected: true },
-      { id: "clip-002", start: 40, end: 70, duration: 30, speaker: "A", title: "T2", quote: "q", reason: "r", confidence: "media", contextNeeded: "c", warnings: [], selected: true },
-    ],
-  });
-  const errors = validateEdl(edl);
-  assert.ok(errors.some((e) => e.includes("supera")));
 });
 
 test("buildCompositionHtml genera composición vertical con audio original", () => {

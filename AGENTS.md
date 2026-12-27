@@ -38,7 +38,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 - Solo entran al flujo vídeos publicados hace menos de 24 horas (`maxAgeHours` en config; se valida al detectar y antes de procesar la cola).
 - Solo entran vídeos con duración menor de 5 minutos (`maxDurationSeconds` en config, por defecto 300s). Si la duración es desconocida, se omiten.
 - Si detecta varios vídeos candidatos, los encola y procesa en FIFO.
-- Si un vídeo coincide con una noticia, el título de publicación usa `tema` y la descripción usa `contexto` de la noticia y, si existe, el enlace de análisis (sin fuente original ni canal).
+- Si un vídeo coincide con una noticia, el **título de publicación parte del título original del vídeo** (lo que se está presentando) y se adapta con inteligencia/fidelidad al clip/edición; el `tema` se usa como contexto, no como título. La descripción usa `contexto` de la noticia y, si existe, el enlace de análisis (sin fuente original ni canal).
 - Por defecto prepara hasta `compose`/revisión. Puede exportar/publicar en foreground solo con aprobaciones explícitas (`--export --approve-video "APROBAR VIDEO" --publish --approve-upload "APROBAR UPLOAD"`); nunca en background.
 
 ## Comandos principales

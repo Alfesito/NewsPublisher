@@ -14,11 +14,14 @@ import {
   buildSceneHtml,
   captionsForClip,
   clipDuration,
+  cleanOriginalTitle,
   derivePublishTitle,
   detectLanguageFromText,
   durationWarnings,
   ensureDir,
   exists,
+  isGenericPublishTitle,
+  lintPublishTitle,
   normalizeCaptions,
   normalizeTranscript,
   nowIso,
@@ -51,6 +54,18 @@ import {
   saveInstagramReceipt,
   uploadVideoToInstagramReel,
 } from "./lib/instagram-upload.mjs";
+import {
+  buildMetadataPrompt,
+  buildTitlePrompt,
+  generateMetadataWithCommand,
+  generateTitleWithCommand,
+  validateAiTitle,
+} from "./lib/title-ai.mjs";
+import {
+  planViralTags,
+  filterToObservedTags,
+  tagKey,
+} from "./lib/youtube-tags.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1011,10 +1026,10 @@ function cmdSelect(args) {
     }
   }
 
-  // Refrescar título de publicación en base al clip seleccionado (extractivo, fiel al audio).
+  // Refrescar título de publicación en base al clip seleccionado (extractivo/IA con fallback).
   try {
     const p2 = pathsFor(slug);
-    refreshPublishTitle({ p: p2, force: Boolean(args["refresh-title"]), reason: "select" });
+    refreshPublishTitle({ p: p2, force: Boolean(args["refresh-title"]), reason: "select", args });
   } catch (e) {
     console.warn(`Aviso: no se pudo refrescar el título de publicación: ${e.message}`);
   }
@@ -1090,7 +1105,7 @@ function cmdTighten(args) {
   console.log(`Revisión actualizada: ${p.reviewMd}`);
 
   try {
-    refreshPublishTitle({ p, force: Boolean(args["refresh-title"]), reason: "tighten" });
+    refreshPublishTitle({ p, force: Boolean(args["refresh-title"]), reason: "tighten", args });
   } catch (e) {
     console.warn(`Aviso: no se pudo refrescar el título de publicación: ${e.message}`);
   }
@@ -1526,7 +1541,7 @@ function cmdSplit(args) {
     writeText(part.reviewMd, buildReviewMarkdown({ slug: partSlug, source: edl.source, selectedClips: edl.clips.filter((c) => c.selected), subtitles: edl.subtitles || null, silences }));
 
     try {
-      refreshPublishTitle({ p: part, force: true, reason: "split" });
+      refreshPublishTitle({ p: part, force: true, reason: "split", args });
     } catch (e) {
       console.warn(`  Aviso: no se pudo refrescar título para ${partSlug}: ${e.message}`);
     }
@@ -1822,7 +1837,40 @@ function readOriginalVideoTitle(p) {
   );
 }
 
-function refreshPublishTitle({ p, force = false, reason = "" } = {}) {
+function clipTextFromEdl(edl, transcriptWords) {
+  const selected = Array.isArray(edl?.clips) ? edl.clips.filter((c) => c && c.selected) : [];
+  const primary = selected[0] || null;
+  if (!primary) return "";
+  const ranges = Array.isArray(primary.ranges) && primary.ranges.length
+    ? primary.ranges
+    : (typeof primary.start === "number" && typeof primary.end === "number" ? [{ start: primary.start, end: primary.end }] : []);
+  const rangesNorm = ranges
+    .map((r) => ({ start: Number(r.start) || 0, end: Number(r.end) || 0 }))
+    .filter((r) => r.end > r.start);
+  const text = (transcriptWords || [])
+    .filter((w) => rangesNorm.some((r) => Number(w.end) > r.start && Number(w.start) < r.end))
+    .map((w) => String(w.text || ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text || String(primary.quote || "").replace(/\s+/g, " ").trim();
+}
+
+function resolveSourceVideoUrl(p, publishMeta = null, args = {}) {
+  const explicit = String(args["source-url"] || args.sourceUrl || "").trim();
+  if (explicit) return explicit;
+  const fromMeta = String(publishMeta?.sourceVideoUrl || publishMeta?.source?.url || "").trim();
+  if (fromMeta) return fromMeta;
+  const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
+  const fromInput = String(input?.url || "").trim();
+  if (fromInput) return fromInput;
+  const news = exists(path.join(p.work, "news-context.json")) ? readJson(path.join(p.work, "news-context.json"), null) : null;
+  const fromNews = String(news?.video?.url || "").trim();
+  if (fromNews) return fromNews;
+  return null;
+}
+
+function refreshPublishTitle({ p, force = false, reason = "", args = {} } = {}) {
   const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
   if (!edl || !Array.isArray(edl.clips)) return null;
   const selected = edl.clips.filter((c) => c.selected);
@@ -1835,40 +1883,223 @@ function refreshPublishTitle({ p, force = false, reason = "" } = {}) {
   const originalTitle = readOriginalVideoTitle(p);
   const topicTitle = String(publishMeta?.tema || edl?.news?.tema || publishMeta?.topic || "").trim();
 
+  // Detectar parte (split) para diferenciar ediciones del mismo vídeo original.
+  const partMatch = String(p.slug || "").match(/-part-(\d+)$/i);
+  const partIndex = partMatch ? Number(partMatch[1]) : null;
+  let partTotal = null;
+  if (partIndex) {
+    const baseSlug = String(p.slug).replace(/-part-\d+$/i, "");
+    const manifest = readJson(path.join(path.join(REELS, "work", baseSlug), "split-manifest.json"), null);
+    if (manifest && Array.isArray(manifest.parts)) partTotal = manifest.parts.length;
+  }
+
   const derived = derivePublishTitle({
     edl,
     transcriptWords,
     originalTitle,
     topicTitle,
     slug: p.slug,
+    partIndex,
+    partTotal,
+  });
+
+  // IA por defecto mediante OpenCode (modelo configurado por OpenCode o
+  // OPENCODE_METADATA_MODEL). TITLE_AI_CMD permite sustituirlo por otro modelo.
+  const aiDisabled = args["no-title-ai"] === true || String(process.env.TITLE_AI || "").toLowerCase() === "0";
+  const configuredAiCmd = String(args["title-ai-cmd"] || process.env.TITLE_AI_CMD || "").trim();
+  const aiModel = String(process.env.OPENCODE_METADATA_MODEL || "opencode/deepseek-v4.1-flash-free").trim();
+  const aiCmd = configuredAiCmd || `opencode run --auto --format json${aiModel ? ` --model ${JSON.stringify(aiModel)}` : ""} "$(cat)"`;
+  const aiTimeoutMs = Number(args["title-ai-timeout-ms"] || process.env.TITLE_AI_TIMEOUT_MS || 30000);
+  let aiInfo = null;
+  let aiTags = [];
+
+  // Tags virales reales observados en YouTube (fuente + canales configurados). Nunca inventar.
+  const clipText = clipTextFromEdl(edl, transcriptWords).slice(0, 4000);
+  const sourceVideoUrl = resolveSourceVideoUrl(p, publishMeta, args);
+  const tagsContext = {
+    originalTitle: originalTitle || derived.originalTitle || "",
+    topicTitle,
+    clipText,
+    newsTema: topicTitle,
+    description: String(publishMeta?.description || ""),
+  };
+  let viralTagPlan = { selected: [], pool: [], sourceVideo: null, channels: [], entriesCount: 0 };
+  try {
+    viralTagPlan = planViralTags({
+      sourceVideoUrl,
+      configPath: path.join(ROOT, "config", "youtube-channels.json"),
+      maxVideosPerChannel: 10,
+      topPerChannel: 5,
+      cacheDir: path.join(ROOT, "reels", "work", "_cache", "youtube-tags"),
+      context: tagsContext,
+      limit: 12,
+      logger: console,
+    });
+    if (viralTagPlan.selected.length) {
+      console.log(`Tags virales observados (YouTube): ${viralTagPlan.selected.join(", ")}`);
+    } else {
+      console.log("No se encontraron tags virales observados en YouTube; se usarán solo tags de marca/observados previos.");
+    }
+  } catch (err) {
+    console.warn(`No se pudieron obtener tags virales de YouTube (fallback seguro): ${err.message}`);
+  }
+
+  if (!aiDisabled && aiCmd) {
+    const newsTags = Array.isArray(publishMeta?.tags) ? publishMeta.tags : [];
+    const metadataPrompt = buildMetadataPrompt({
+      originalTitle: originalTitle || derived.originalTitle || "",
+      topicTitle,
+      clipText,
+      newsTags,
+      candidateTags: viralTagPlan.selected.length ? viralTagPlan.selected : viralTagPlan.pool.slice(0, 30).map((t) => t.tag),
+    });
+    const metadataAi = generateMetadataWithCommand({ cmd: aiCmd, prompt: metadataPrompt, timeoutMs: aiTimeoutMs });
+    const aiCandidate = metadataAi.ok ? metadataAi.metadata?.title : "";
+    const aiCandidateTags = metadataAi.ok && Array.isArray(metadataAi.metadata?.tags)
+      ? metadataAi.metadata.tags : [];
+    // Compatibilidad con comandos antiguos que devuelven únicamente una línea.
+    const legacyAi = !aiCandidate && configuredAiCmd
+      ? generateTitleWithCommand({
+        cmd: aiCmd,
+        prompt: buildTitlePrompt({
+          originalTitle: originalTitle || derived.originalTitle || "",
+          topicTitle,
+          clipText,
+          speaker: selected[0]?.speaker || "",
+        }),
+        timeoutMs: aiTimeoutMs,
+      })
+      : null;
+    const ai = aiCandidate
+      ? { ok: true, title: aiCandidate, tags: aiCandidateTags }
+      : legacyAi;
+    if (ai?.ok) {
+      const validated = validateAiTitle(ai.title, {
+        originalTitle: originalTitle || derived.originalTitle || "",
+        topicTitle,
+        clipText,
+      });
+      const aiTitle = cleanOriginalTitle(validated.title || ai.title, 100);
+      const norm = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+      const originalNorm = norm(derived.originalTitle || originalTitle);
+      const aiNorm = norm(aiTitle);
+      const originalTokens = originalNorm.split(" ").filter((t) => t.length >= 4);
+      const aiTokenSet = new Set(aiNorm.split(" ").filter((t) => t.length >= 4));
+      const overlap = originalTokens.filter((t) => aiTokenSet.has(t)).length;
+      const overlapRatio = originalTokens.length ? overlap / originalTokens.length : 1;
+      const anchor = originalNorm.slice(0, Math.min(28, originalNorm.length));
+      const anchorHit = anchor && aiNorm.includes(anchor);
+      // El original de YouTube manda: aceptar IA solo si mantiene ancla fuerte al original.
+      const anchoredToOriginal = !originalNorm ? true : (anchorHit || overlapRatio >= 0.45);
+      const lint = lintPublishTitle(aiTitle, { originalTitle: derived.originalTitle || originalTitle, topicTitle, slug: p.slug });
+      // Tags: solo los observados en YouTube (hard gate, no inventados).
+      const observedPool = viralTagPlan.pool || [];
+      const filteredAiTags = filterToObservedTags(ai.tags || [], observedPool);
+      const droppedAiTags = (Array.isArray(ai.tags) ? ai.tags : []).filter((t) => !filteredAiTags.some((k) => tagKey(k) === tagKey(t)));
+      if (droppedAiTags.length) {
+        console.log(`Tags IA descartados por no observados/no permitidos: ${droppedAiTags.join(", ")}`);
+      }
+      if (validated.ok && aiTitle && anchoredToOriginal && lint.ok) {
+        aiTags = filteredAiTags;
+        aiInfo = {
+          used: true, accepted: true, title: aiTitle, source: "ai", cmd: aiCmd,
+          anchoredToOriginal, anchorOverlap: round2(overlapRatio), lint,
+          tags: aiTags,
+          droppedInventedTags: droppedAiTags,
+        };
+      } else {
+        const reasons = [
+          ...(validated.reasons || []),
+          ...(!anchoredToOriginal && originalNorm ? ["desanclado-del-original"] : []),
+          ...(!lint.ok ? lint.warnings.map((w) => `calidad:${w}`) : []),
+        ];
+        aiInfo = { used: true, accepted: false, source: "ai", cmd: aiCmd, rejectedTitle: ai.title, reasons, anchorOverlap: round2(overlapRatio), lint, droppedInventedTags: droppedAiTags };
+        console.log(`Título IA rechazado (fallback): ${reasons.join(", ") || "no válido"}`);
+      }
+    } else {
+      aiInfo = { used: true, accepted: false, source: "ai", cmd: aiCmd, error: ai?.error || metadataAi.error };
+      console.log(`IA de metadatos no disponible (fallback): ${aiInfo.error}`);
+    }
+  }
+
+  const finalDerived = (aiInfo?.accepted && aiInfo.title)
+    ? { ...derived, title: aiInfo.title, source: "ai", aiTitle: aiInfo.title, warnings: [], qualityScore: undefined }
+    : derived;
+
+  // Lint de calidad final (avisos, no bloquea salvo título vacío).
+  const finalLint = lintPublishTitle(finalDerived.title, {
+    originalTitle: derived.originalTitle || originalTitle,
+    topicTitle,
+    slug: p.slug,
   });
 
   const current = String(publishMeta?.title || "").trim();
-  const currentNorm = current.toLowerCase();
-  const topicNorm = topicTitle.toLowerCase();
-  const isGenericCurrent = !current || currentNorm === topicNorm || currentNorm === String(p.slug).toLowerCase();
-  const shouldUpdate = force || isGenericCurrent;
+  const isGenericCurrent = isGenericPublishTitle(current, { topicTitle, slug: p.slug });
+  const prevSource = String(publishMeta?.titleSource || "");
+  // Solo se conserva una edición explícitamente manual. Los títulos antiguos
+  // generados por reglas o por el título original se regeneran.
+  const prevLooksManual = ["manual-or-existing", "manual", "edl"].includes(prevSource);
+  const shouldUpdate = force || !prevLooksManual || isGenericCurrent;
 
   const nextMeta = { ...(publishMeta && typeof publishMeta === "object" ? publishMeta : {}) };
-  if (!nextMeta.title || shouldUpdate) nextMeta.title = derived.title;
-  nextMeta.titleSource = shouldUpdate ? derived.source : (nextMeta.titleSource || "manual-or-existing");
+  if (!nextMeta.title || shouldUpdate) nextMeta.title = finalDerived.title;
+  nextMeta.titleSource = shouldUpdate ? finalDerived.source : (nextMeta.titleSource || "manual-or-existing");
   nextMeta.titleDerivedAt = nowIso();
   nextMeta.titleDerivation = {
     reason: reason || "auto",
-    source: derived.source,
+    source: finalDerived.source,
     originalTitle: derived.originalTitle || "",
     topicTitle: derived.topicTitle || "",
     extractiveTitle: derived.extractiveTitle || "",
+    partIndex: partIndex || undefined,
+    partTotal: partTotal || undefined,
+    ai: aiInfo,
     keptExisting: !shouldUpdate,
+    quality: finalLint,
+  };
+  const observedPool = viralTagPlan.pool || [];
+  const observedSelected = viralTagPlan.selected || [];
+  const safeAiTags = filterToObservedTags(aiTags, observedPool);
+  // Prioridad: selección IA (pero ya filtrada al pool observado) > ranking determinista observado.
+  const viralTags = (safeAiTags.length ? safeAiTags : observedSelected).slice(0, 15);
+
+  // Hard gate final: nada inventado. Solo tags observados en YouTube + marca.
+  const finalTags = [];
+  const seenTag = new Set();
+  const pushTag = (raw) => {
+    const value = String(raw || "").trim();
+    const key = tagKey(value) || value.toLowerCase();
+    if (!value || !key || seenTag.has(key)) return;
+    seenTag.add(key);
+    finalTags.push(value);
+  };
+  pushTag("El Panoramax");
+  for (const tag of filterToObservedTags(viralTags, observedPool)) pushTag(tag);
+
+  // Si no hubo pool observado (yt-dlp falló / sin tags), conservar solo tags previos que ya fueran observados.
+  if (observedPool.length === 0 && Array.isArray(publishMeta?.tagsObserved) && publishMeta.tagsObserved.length) {
+    for (const tag of publishMeta.tagsObserved) pushTag(tag);
+  }
+
+  nextMeta.tags = finalTags.slice(0, 30);
+  nextMeta.tagsSource = observedPool.length ? "youtube-observed" : (publishMeta?.tagsSource || "brand-only");
+  nextMeta.tagsObservedAt = nowIso();
+  nextMeta.tagsObserved = filterToObservedTags(viralTags, observedPool);
+  nextMeta.tagsPlan = {
+    sourceVideo: viralTagPlan.sourceVideo || null,
+    channels: (viralTagPlan.channels || []).slice(0, 10),
+    poolSize: observedPool.length,
+    entriesCount: viralTagPlan.entriesCount || 0,
+    selected: finalTags.slice(0, 30),
   };
   if (topicTitle && !nextMeta.tema) nextMeta.tema = topicTitle;
   ensureDir(p.work);
   writeJson(publishMetaPath, nextMeta);
 
-  // Sincronizar projectTitle en EDL solo si era genérico/ausente o se fuerza.
+  // Mantener la composición sincronizada con el metadato de publicación.
   const edlProjectTitle = String(edl.projectTitle || "").trim();
-  const edlGeneric = !edlProjectTitle || edlProjectTitle.toLowerCase() === topicNorm;
-  if (force || edlGeneric) {
+  const edlGeneric = isGenericPublishTitle(edlProjectTitle, { topicTitle, slug: p.slug });
+  if (force || edlGeneric || shouldUpdate) {
     edl.projectTitle = nextMeta.title;
     edl.projectTitleSource = nextMeta.titleSource;
     writeJson(p.edlJson, edl);
@@ -1877,13 +2108,25 @@ function refreshPublishTitle({ p, force = false, reason = "" } = {}) {
   const changed = current !== nextMeta.title;
   console.log(`Título publicación: "${nextMeta.title}"${changed ? " (actualizado)" : " (conservado)"} [${nextMeta.titleSource}]`);
   if (derived.topicTitle && derived.topicTitle !== nextMeta.title) console.log(`Tema (contexto): "${derived.topicTitle}"`);
-  if (derived.originalTitle && derived.originalTitle !== nextMeta.title) console.log(`Título original: "${derived.originalTitle}"`);
-  return { ...derived, title: nextMeta.title, changed, publishMetaPath };
+  if (derived.originalTitle && derived.originalTitle !== nextMeta.title) console.log(`Título original (YouTube, base): "${derived.originalTitle}"`);
+  if (finalLint.warnings.length) console.log(`Avisos título: ${finalLint.warnings.join(", ")}`);
+  return { ...finalDerived, title: nextMeta.title, changed, publishMetaPath, ai: aiInfo, quality: finalLint };
 }
 
 function buildUploadMetadata({ p, args }) {
+  // Las subidas también deben corregir trabajos antiguos que no pasaron por
+  // select/tighten después del cambio de metadatos.
+  if (!args.title) {
+    const existing = exists(path.join(p.work, "publish-meta.json"))
+      ? readJson(path.join(p.work, "publish-meta.json"), null) : null;
+    const source = String(existing?.titleSource || "");
+    if (!existing?.title || !["ai", "manual", "manual-or-existing", "edl"].includes(source)) {
+      try { refreshPublishTitle({ p, force: true, reason: "upload", args }); } catch (error) {
+        console.warn(`Aviso: no se pudo regenerar metadatos antes de subir: ${error.message}`);
+      }
+    }
+  }
   const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
-  const input = exists(p.inputJson) ? readJson(p.inputJson, null) : null;
   const publishMetaPath = path.join(p.work, "publish-meta.json");
   const publishMeta = exists(publishMetaPath) ? readJson(publishMetaPath, null) : null;
   const selected = (edl?.clips || []).filter((c) => c.selected);
@@ -1892,24 +2135,46 @@ function buildUploadMetadata({ p, args }) {
   const titleArg = args.title ? String(args.title).trim() : "";
   const topicTitle = String(publishMeta?.tema || edl?.news?.tema || "").trim();
   const metaTitle = publishMeta?.title ? String(publishMeta.title).trim() : "";
-  const primaryHeadline = primary?.headline ? String(primary.headline).trim() : (primary?.title ? String(primary.title).trim() : "");
-  const metaIsTopic = metaTitle && topicTitle && metaTitle.toLowerCase() === topicTitle.toLowerCase();
-  const headlineIsTopic = primaryHeadline && topicTitle && primaryHeadline.toLowerCase() === topicTitle.toLowerCase();
+  const originalTitle = readOriginalVideoTitle(p);
+
+  // Título canónico: usa la reescritura factual guardada en publish-meta.
+  // Si falta, se deriva de nuevo a partir del original y del clip.
+  let derived = null;
+  const norm = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const originalClean = cleanOriginalTitle(originalTitle, 100);
+  const originalAnchor = norm(originalClean).slice(0, Math.min(28, norm(originalClean).length));
+  const metaTitleAnchored = !originalAnchor || norm(metaTitle).includes(originalAnchor);
+  const metaSource = String(publishMeta?.titleSource || "");
+  const metaManual = metaSource === "manual-or-existing" || metaSource === "edl";
+  const metaTitleUsable = metaTitle && !isGenericPublishTitle(metaTitle, { topicTitle, slug: p.slug }) && (metaManual || metaTitleAnchored || !originalClean);
+  if (!titleArg && !metaTitleUsable) {
+    const transcriptRaw = exists(p.transcriptJson) ? readJson(p.transcriptJson, null) : null;
+    const transcriptWords = normalizeTranscript(transcriptRaw);
+    const partMatch = String(p.slug || "").match(/-part-(\d+)$/i);
+    const partIndex = partMatch ? Number(partMatch[1]) : null;
+    let partTotal = null;
+    if (partIndex) {
+      const baseSlug = String(p.slug).replace(/-part-\d+$/i, "");
+      const manifest = readJson(path.join(path.join(REELS, "work", baseSlug), "split-manifest.json"), null);
+      if (manifest && Array.isArray(manifest.parts)) partTotal = manifest.parts.length;
+    }
+    derived = derivePublishTitle({ edl, transcriptWords, originalTitle, topicTitle, slug: p.slug, partIndex, partTotal });
+  }
   const title =
     titleArg ||
-    (primaryHeadline && !headlineIsTopic ? primaryHeadline : "") ||
-    (metaTitle && !metaIsTopic ? metaTitle : "") ||
-    metaTitle ||
-    primaryHeadline ||
-    topicTitle ||
-    p.slug;
+    (metaTitleUsable ? metaTitle : "") ||
+    (derived?.title || "") ||
+    cleanOriginalTitle(originalTitle, 100) ||
+    sanitizePublishTitle(topicTitle, 100) ||
+    sanitizePublishTitle(String(p.slug || "").replace(/[-_]+/g, " "), 100) ||
+    "Reel";
 
   const tagsArg = args.tags ? String(args.tags) : "";
   const tags = tagsArg
     ? tagsArg.split(",").map((t) => t.trim()).filter(Boolean)
     : (Array.isArray(publishMeta?.tags) && publishMeta.tags.length
       ? publishMeta.tags.map((t) => String(t).trim()).filter(Boolean)
-      : ["El Panoramax", "política", "reel", "noticias"].filter(Boolean));
+      : ["El Panoramax"]);
 
   const descArg = args.description ? String(args.description).trim() : "";
   let description = descArg;
@@ -1918,7 +2183,9 @@ function buildUploadMetadata({ p, args }) {
   }
   if (!description) {
     const lines = [];
-    if (primary?.headline) lines.push(String(primary.headline).trim());
+    if (primary?.headline && !isGenericPublishTitle(primary.headline, { topicTitle, slug: p.slug })) {
+      lines.push(String(primary.headline).trim());
+    }
     const speaker = primary?.speaker && primary.speaker !== "Interlocutor desconocido" ? String(primary.speaker).trim() : "";
     const location = primary?.location ? String(primary.location).trim() : "";
     const ctx = [speaker, location].filter(Boolean).join(" · ");
@@ -1935,10 +2202,27 @@ function buildUploadMetadata({ p, args }) {
     }
     description = lines.join("\n").trim();
   } else if (!descArg) {
+    // Los tags/hashtags se gestionan automáticamente (observados en YouTube). Si la
+    // descripción guardada ya trae hashtags viejos, reemplazarlos por los actuales.
     const hashtags = buildHashtags(tags);
-    if (hashtags.length && !/(^|\s)#\p{L}[\p{L}\p{N}_]*/u.test(description)) {
-      description = `${description}\n\n${hashtags.join(" ")}`.trim();
+    const withoutHashtagBlock = String(description)
+      .replace(/(?:\n|^)\s*(?:#[\p{L}\p{N}_]+(?:\s+#[\p{L}\p{N}_]+)*)\s*$/u, "")
+      .trim();
+    if (hashtags.length) {
+      description = `${withoutHashtagBlock}\n\n${hashtags.join(" ")}`.trim();
+    } else {
+      description = withoutHashtagBlock;
     }
+  }
+
+  // Caption Instagram: empieza por el título inteligente (lo que se presenta) + descripción/contexto.
+  const captionArg = args.caption ? String(args.caption).trim() : "";
+  let caption = captionArg;
+  if (!caption) {
+    const baseDesc = String(description || "").trim();
+    const titleNorm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (baseDesc && titleNorm(baseDesc).startsWith(titleNorm(title))) caption = baseDesc;
+    else caption = [title, baseDesc].filter(Boolean).join("\n\n").trim();
   }
 
   const privacyStatus = String(args.privacy || "private").trim();
@@ -1948,7 +2232,7 @@ function buildUploadMetadata({ p, args }) {
   }
 
   const categoryId = String(args["category-id"] || args.categoryId || "25");
-  return { title, description, tags, privacyStatus, categoryId };
+  return { title, description, caption, tags, privacyStatus, categoryId, originalTitle, topicTitle };
 }
 
 async function cmdUpload(args) {
@@ -2030,7 +2314,7 @@ async function cmdUploadFacebook(args) {
   }
 
   const filePath = pickUploadFile(p, args.file);
-  const { title, description } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const { title, description, tags } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
   const state = normalizeFacebookVideoState(args.state || "DRAFT");
   const configPath = path.resolve(String(args["page-config"] || path.join(ROOT, "secrets/facebook/page.json")));
   const cfg = loadFacebookConfig({ configPath });
@@ -2065,7 +2349,9 @@ async function cmdUploadFacebook(args) {
     filePath,
     configPath,
     rootDir: ROOT,
+    title,
     description,
+    tags,
   });
   const receiptPath = saveFacebookReceipt({ publishedDir: p.published, receipt });
 
@@ -2087,8 +2373,9 @@ async function cmdUploadInstagram(args) {
   }
 
   const filePath = pickUploadFile(p, args.file);
-  const { title, description } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
-  const caption = args.caption ? String(args.caption).trim() : (description || title);
+  const meta = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const { title, description } = meta;
+  const caption = args.caption ? String(args.caption).trim() : (meta.caption || description || title);
   const shareToFeed = args["share-to-feed"] === undefined ? undefined : Boolean(args["share-to-feed"]);
 
   const configPath = path.resolve(String(args["account-config"] || path.join(ROOT, "secrets/instagram/account.json")));

@@ -202,6 +202,20 @@ export function normalizeNewsItem(item) {
   const desarrollo = String(secciones.desarrollo || "").trim();
   const newsletter = item.newsletter && typeof item.newsletter === "object" ? item.newsletter : {};
   const url = String(newsletter.elpanoramax_url || newsletter.news_url || "").trim() || null;
+  const articleDates = Array.isArray(item.articulos_referenciados)
+    ? item.articulos_referenciados
+      .map((article) => Date.parse(String(article?.date || "")))
+      .filter((timestamp) => Number.isFinite(timestamp))
+    : [];
+  const analyzedAt = String(item.fecha_analisis || "").trim() || null;
+  const analyzedTimestamp = Date.parse(analyzedAt);
+  const newsletterTimestamp = Date.parse(String(newsletter.fecha_newsletter || "").replace(
+    /^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})$/,
+    "$1T$2:$3:00",
+  ));
+  const recencyTimestamp = Number.isFinite(analyzedTimestamp)
+    ? analyzedTimestamp
+    : (articleDates.length ? Math.max(...articleDates) : (Number.isFinite(newsletterTimestamp) ? newsletterTimestamp : 0));
   return {
     id: String(item.id || ""),
     tema,
@@ -210,6 +224,8 @@ export function normalizeNewsItem(item) {
     desarrollo,
     url,
     newsletter,
+    analyzedAt,
+    recencyTimestamp,
     raw: item,
   };
 }

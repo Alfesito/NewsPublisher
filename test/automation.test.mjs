@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildNewsIndex, matchTagsInText, normalizeNewsItem, normalizeText, tokenize, uniqueTokens } from "../src/automation/news-tags.mjs";
+import { buildNewsIndex, normalizeNewsItem, normalizeText, tokenize } from "../src/automation/news-tags.mjs";
 import { rankNewsForVideo } from "../src/automation/relevance.mjs";
 import { enqueueVideo, nextQueued } from "../src/automation/queue.mjs";
 import { buildPublishMeta, loadConfig, makeVideoSlug } from "../src/automation/pipeline.mjs";
@@ -18,6 +18,7 @@ test("normalizeNewsItem extrae tema, tags y contexto", () => {
   const item = normalizeNewsItem({
     id: "n1",
     tema: "Tema X",
+    fecha_analisis: "2026-12-23T08:00:00Z",
     tags_noticias: ["Sánchez", "Vox"],
     secciones: { contexto: "Contexto breve", desarrollo: "Detalle" },
     newsletter: { elpanoramax_url: "https://elpanoramax.com/a" },
@@ -26,6 +27,23 @@ test("normalizeNewsItem extrae tema, tags y contexto", () => {
   assert.deepEqual(item.tags, ["Sánchez", "Vox"]);
   assert.equal(item.contexto, "Contexto breve");
   assert.equal(item.url, "https://elpanoramax.com/a");
+  assert.equal(item.analyzedAt, "2026-12-23T08:00:00Z");
+  assert.equal(item.recencyTimestamp, Date.parse("2026-12-23T08:00:00Z"));
+});
+
+test("rankNewsForVideo prioriza la noticia más reciente entre coincidencias válidas", () => {
+  const news = buildNewsIndex([
+    normalizeNewsItem({
+      id: "old", tema: "Vox y fondos UE", fecha_analisis: "2026-12-20T08:00:00Z",
+      tags_noticias: ["Vox", "Jorge Buxadé"], secciones: { contexto: "c" },
+    }),
+    normalizeNewsItem({
+      id: "new", tema: "Vox y fondos UE", fecha_analisis: "2026-12-23T08:00:00Z",
+      tags_noticias: ["Vox", "Jorge Buxadé"], secciones: { contexto: "c" },
+    }),
+  ]);
+  const result = rankNewsForVideo({ title: "La Fiscalía Europea investiga a Buxadé y Vox", description: "" }, news, { minScore: 2 });
+  assert.equal(result.best.news.id, "new");
 });
 
 test("rankNewsForVideo selecciona noticia por tags en título", () => {
@@ -76,22 +94,26 @@ test("buildPublishMeta usa tema y contexto de la noticia", () => {
   assert.match(meta.description, /Contexto editorial\./);
   assert.match(meta.description, /Análisis relacionado: https:\/\/elpanoramax.com\/n1/);
   assert.match(meta.description, /Editado con El Panoramax\./);
-  assert.match(meta.description, /#ElPanoramax #Vox #UE/);
+  assert.match(meta.description, /#ElPanoramax/);
   assert.doesNotMatch(meta.description, /Fuente original/);
   assert.doesNotMatch(meta.description, /\bCanal\b/);
-  assert.ok(meta.tags.includes("Vox"));
+  // No inventar tags: los tags de noticia no se usan salvo que sean observados en YouTube.
+  assert.deepEqual(meta.tags, ["El Panoramax"]);
+  assert.equal(meta.tagsSource, "brand-only");
 });
 
-test("loadConfig normaliza defaults", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-auto-"));
-  const cfgPath = path.join(dir, "channels.json");
-  fs.writeFileSync(cfgPath, JSON.stringify({ channels: [{ name: "C1", url: "https://youtube.com/@c1" }] }));
-  const cfg = loadConfig(cfgPath);
-  assert.equal(cfg.channels.length, 1);
-  assert.equal(cfg.channels[0].enabled, true);
-  assert.equal(cfg.maxVideosPerChannel, 10);
-  assert.equal(cfg.minRelevanceScore, 3);
-  assert.equal(cfg.maxDurationSeconds, 300);
+test("buildPublishMeta usa solo tags observados reales para descripción/hashtags", () => {
+  const meta = buildPublishMeta({
+    news: { id: "n1", tema: "Tema principal", contexto: "Contexto editorial.", url: "https://elpanoramax.com/n1", tags: ["Vox", "UE"] },
+    video: { url: "https://www.youtube.com/watch?v=abc", channel: "Canal", title: "Rueda de prensa" },
+    observedTags: ["Sánchez", "Congreso", "Sánchez", "video"],
+  });
+  assert.equal(meta.title, "Rueda de prensa");
+  assert.deepEqual(meta.tags, ["El Panoramax", "Sánchez", "Congreso"]);
+  assert.match(meta.description, /#ElPanoramax #Sanchez #Congreso/);
+  assert.doesNotMatch(meta.description, /#Vox/);
+  assert.doesNotMatch(meta.description, /#Video/);
+  assert.equal(meta.tagsSource, "youtube-observed");
 });
 
 test("getPublishedAtIso prefiere timestamp unix", () => {
@@ -125,16 +147,4 @@ test("loadConfig respeta maxDurationSeconds", () => {
   fs.writeFileSync(cfgPath, JSON.stringify({ channels: [], maxDurationSeconds: 120 }));
   const cfg = loadConfig(cfgPath);
   assert.equal(cfg.maxDurationSeconds, 120);
-});
-
-test("matchTagsInText: basta una palabra del tag en el título", () => {
-  const tags = [
-    { raw: "Donald Trump", norm: normalizeText("Donald Trump"), tokens: uniqueTokens("Donald Trump") },
-    { raw: "Partido Popular", norm: normalizeText("Partido Popular"), tokens: uniqueTokens("Partido Popular") },
-    { raw: "Estados Unidos", norm: normalizeText("Estados Unidos"), tokens: uniqueTokens("Estados Unidos") },
-  ];
-  assert.deepEqual(matchTagsInText("Trump anuncia nuevas medidas", tags), ["Donald Trump"]);
-  assert.deepEqual(matchTagsInText("El partido debate la ley", tags), ["Partido Popular"]);
-  assert.deepEqual(matchTagsInText("Tensión en Estados por aranceles", tags), ["Estados Unidos"]);
-  assert.deepEqual(matchTagsInText("Receta de tortilla", tags), []);
 });

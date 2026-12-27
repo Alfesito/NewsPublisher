@@ -296,12 +296,14 @@ export async function uploadVideoToFacebookReel({
   };
 }
 
-export function buildFacebookReceipt({ result, slug, filePath, configPath, rootDir, description }) {
+export function buildFacebookReceipt({ result, slug, filePath, configPath, rootDir, title, description, tags = [] }) {
   return {
     ...result,
     slug,
     file: path.relative(rootDir, filePath),
+    title: title || result?.title || "",
     description: description || "",
+    tags: Array.isArray(tags) ? tags : [],
     configPath: path.relative(rootDir, configPath),
   };
 }

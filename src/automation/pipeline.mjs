@@ -8,6 +8,8 @@ import { buildNewsIndex, loadNews, loadTitleGateTags, matchTagsInText, normalize
 import { fetchVideoDetails, isWithinLastHours, listChannelVideos, normalizeEntry, parseYyyymmdd } from "./youtube-discovery.mjs";
 import { rankNewsForVideo } from "./relevance.mjs";
 import { enqueueVideo, markQueueItem, nextQueued, queueSummary } from "./queue.mjs";
+import { cleanOriginalTitle, isGenericPublishTitle } from "../../scripts/lib/reel-utils.mjs";
+import { planViralTags, filterToObservedTags, tagKey, sanitizeObservedTag } from "../../scripts/lib/youtube-tags.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, "../..");
@@ -116,14 +118,36 @@ export function buildHashtags(tags) {
     .filter(Boolean)));
 }
 
-export function buildPublishMeta({ news, video }) {
+export function buildPublishMeta({ news, video, observedTags = null, tagsPlan = null }) {
   const tema = String(news.tema || "").trim();
   const contexto = String(news.contexto || "").trim();
   const newsUrl = news.url || null;
-  const tags = Array.from(new Set([
-    "El Panoramax",
-    ...(Array.isArray(news.tags) ? news.tags.slice(0, 8) : []),
-  ].map((t) => String(t).trim()).filter(Boolean)));
+
+  // Tags para descripción/publicación: SOLO reales/observados en YouTube + marca.
+  // Nunca inventar tags a partir de la noticia.
+  const finalTags = [];
+  const seen = new Set();
+  const push = (raw, { allowBrand = false } = {}) => {
+    const value = String(raw || "").trim();
+    const key = tagKey(value) || value.toLowerCase();
+    if (!value || !key || seen.has(key)) return;
+    if (!allowBrand) {
+      const clean = sanitizeObservedTag(value);
+      if (!clean) return;
+      if (seen.has(clean.key)) return;
+      seen.add(clean.key);
+      finalTags.push(clean.tag);
+      return;
+    }
+    seen.add(key);
+    finalTags.push(value);
+  };
+  push("El Panoramax", { allowBrand: true });
+  const observedList = Array.isArray(observedTags)
+    ? observedTags
+    : (Array.isArray(video?.observedTags) ? video.observedTags : (Array.isArray(video?.tags) ? video.tags : []));
+  for (const t of observedList) push(t);
+  const tags = finalTags.slice(0, 30);
   const hashtags = buildHashtags(tags);
   const lines = [];
   if (contexto) lines.push(contexto);
@@ -137,16 +161,26 @@ export function buildPublishMeta({ news, video }) {
     lines.push("");
     lines.push(hashtags.join(" "));
   }
+  // Regla: el título parte del título original del vídeo (lo presentado). El tema es contexto.
+  const originalTitle = cleanOriginalTitle(video?.title || "", 100);
+  const title = originalTitle || tema || "Reel";
   return {
     version: 1,
-    title: tema,
+    title,
+    titleSource: originalTitle ? "original-video-title" : (tema ? "news-topic" : "fallback"),
+    originalVideoTitle: originalTitle || "",
     description: lines.join("\n").trim(),
     tema,
     newsId: news.id || null,
     newsUrl,
+    newsAnalyzedAt: news.analyzedAt || null,
+    newsRecencyTimestamp: news.recencyTimestamp || 0,
     sourceVideoUrl: video.url,
     sourceChannel: video.channel || null,
     tags,
+    tagsSource: Array.isArray(observedTags) ? "youtube-observed" : "brand-only",
+    tagsObservedAt: Array.isArray(observedTags) ? nowIso() : null,
+    tagsPlan: tagsPlan || null,
     generatedAt: nowIso(),
   };
 }
@@ -170,6 +204,8 @@ function newsContextPayload({ news, match, video }) {
       url: news.url,
       tags_noticias: news.tags,
       contexto: news.contexto,
+      analyzedAt: news.analyzedAt || null,
+      recencyTimestamp: news.recencyTimestamp || 0,
     },
     match: {
       score: match.score,
@@ -181,7 +217,46 @@ function newsContextPayload({ news, match, video }) {
   };
 }
 
-function writeNewsArtifacts({ slug, news, video, match }) {
+function computeObservedTagsForVideo({ video, cfg = null, logger = null, context = {} } = {}) {
+  try {
+    const plan = planViralTags({
+      sourceVideoUrl: video?.url || null,
+      sourceVideoMeta: video || null,
+      configPath: cfg?.__configPath || path.join(ROOT, "config", "youtube-channels.json"),
+      maxVideosPerChannel: Number(cfg?.maxVideosPerChannel || 10),
+      topPerChannel: 5,
+      cacheDir: path.join(ROOT, "reels", "work", "_cache", "youtube-tags"),
+      context: {
+        originalTitle: String(video?.title || ""),
+        topicTitle: String(context?.tema || newsTemaFromContext(context) || ""),
+        newsTema: String(context?.tema || ""),
+        clipText: String(context?.clipText || ""),
+        description: String(video?.description || ""),
+      },
+      limit: 12,
+      logger,
+    });
+    return {
+      tags: Array.isArray(plan.selected) ? plan.selected : [],
+      plan: {
+        sourceVideo: plan.sourceVideo || null,
+        channels: (plan.channels || []).slice(0, 10),
+        poolSize: (plan.pool || []).length,
+        entriesCount: plan.entriesCount || 0,
+        selected: plan.selected || [],
+      },
+    };
+  } catch (err) {
+    if (logger?.warn) logger.warn("No se pudieron calcular tags virales observados (fallback seguro)", { videoId: video?.videoId, error: err.message });
+    return { tags: [], plan: null, error: err.message };
+  }
+}
+
+function newsTemaFromContext(context) {
+  return String(context?.newsTema || context?.news?.tema || "");
+}
+
+function writeNewsArtifacts({ slug, news, video, match, cfg = null, logger = null, clipText = "" }) {
   const workDir = path.join(ROOT, "reels", "work", slug);
   const incomingDir = path.join(ROOT, "reels", "incoming", slug);
   ensureDir(workDir);
@@ -189,15 +264,31 @@ function writeNewsArtifacts({ slug, news, video, match }) {
 
   const publishMetaPath = path.join(workDir, "publish-meta.json");
   const existingMeta = readJson(publishMetaPath, null);
-  const publishMeta = buildPublishMeta({ news, video });
-  // Preservar título específico ya derivado del clip (no pisar con el tema genérico).
+  const observed = computeObservedTagsForVideo({ video, cfg, logger, context: { tema: news?.tema || "", newsTema: news?.tema || "", clipText } });
+  const publishMeta = buildPublishMeta({ news, video, observedTags: observed.tags, tagsPlan: observed.plan });
+  // Preservar título ya bueno (manual o derivado del original/clip). No preservar tema/slug genérico.
   const existingTitle = String(existingMeta?.title || "").trim();
-  const temaNorm = String(news.tema || "").trim().toLowerCase();
-  if (existingTitle && existingTitle.toLowerCase() !== temaNorm) {
+  const existingIsGeneric = isGenericPublishTitle(existingTitle, { topicTitle: news.tema || "", slug });
+  const existingIsOriginalBased = String(existingMeta?.titleSource || "").startsWith("original-video-title") || String(existingMeta?.titleSource || "") === "ai" || String(existingMeta?.titleSource || "") === "edl";
+  if (existingTitle && !existingIsGeneric && existingIsOriginalBased) {
     publishMeta.title = existingTitle;
     if (existingMeta?.titleSource) publishMeta.titleSource = existingMeta.titleSource;
     if (existingMeta?.titleDerivedAt) publishMeta.titleDerivedAt = existingMeta.titleDerivedAt;
     if (existingMeta?.titleDerivation) publishMeta.titleDerivation = existingMeta.titleDerivation;
+  }
+  // Preservar tags manuales/previos SOLO si no pudimos observar nuevos y los previos ya eran observados.
+  if ((!observed.tags || observed.tags.length === 0) && Array.isArray(existingMeta?.tagsObserved) && existingMeta.tagsObserved.length) {
+    const merged = ["El Panoramax", ...existingMeta.tagsObserved.map((tag) => String(tag).trim()).filter(Boolean)];
+    const seen = new Set();
+    publishMeta.tags = merged.filter((t) => {
+      const k = tagKey(t) || String(t).toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 30);
+    publishMeta.tagsSource = existingMeta.tagsSource || "youtube-observed";
+    publishMeta.tagsObserved = existingMeta.tagsObserved;
+    publishMeta.tagsPlan = existingMeta.tagsPlan || publishMeta.tagsPlan;
   }
   const context = newsContextPayload({ news, match, video });
   writeJson(path.join(workDir, "news-context.json"), context);
@@ -229,15 +320,17 @@ function writeNewsArtifacts({ slug, news, video, match }) {
       tema: news.tema,
       url: news.url,
       contexto: news.contexto,
+      analyzedAt: news.analyzedAt || null,
+      recencyTimestamp: news.recencyTimestamp || 0,
       matchedTags: (match.matchedTags || []).map((t) => t.tag),
       score: match.score,
     };
-    // Mantener tema como contexto. No sobreescribir un título ya derivado/específico del clip.
+    // Regla: título parte del original del vídeo (lo presentado). Tema = contexto, no título.
     const currentTitle = String(edl.projectTitle || "").trim();
-    const temaNorm = String(news.tema || "").trim().toLowerCase();
-    const preferredTitle = String(publishMeta.title || news.tema || "").trim();
-    if (!currentTitle || currentTitle.toLowerCase() === temaNorm) {
-      edl.projectTitle = preferredTitle;
+    const preferredTitle = String(publishMeta.title || "").trim();
+    if (!currentTitle || isGenericPublishTitle(currentTitle, { topicTitle: news.tema || "", slug })) {
+      edl.projectTitle = preferredTitle || currentTitle;
+      edl.projectTitleSource = publishMeta.titleSource || edl.projectTitleSource;
     }
     edl.projectDescription = publishMeta.description;
     writeJson(edlPath, edl);
@@ -531,30 +624,37 @@ function writeEdl(slug, edl) {
   writeJson(path.join(ROOT, "reels", "work", slug, "edit-decision-list.json"), edl);
 }
 
-function ensureNewsOnEdl(slug, news, video, match) {
+function ensureNewsOnEdl(slug, news, video, match, { cfg = null, logger = null, clipText = "" } = {}) {
   const edl = readEdl(slug);
   if (!edl) return;
-  const publishMeta = buildPublishMeta({ news, video });
+  const observed = computeObservedTagsForVideo({ video, cfg, logger, context: { tema: news?.tema || "", newsTema: news?.tema || "", clipText } });
+  const publishMeta = buildPublishMeta({ news, video, observedTags: observed.tags, tagsPlan: observed.plan });
   edl.news = {
     id: news.id,
     tema: news.tema,
-    url: news.url,
-    contexto: news.contexto,
-    matchedTags: (match.matchedTags || []).map((t) => t.tag),
+      url: news.url,
+      contexto: news.contexto,
+      analyzedAt: news.analyzedAt || null,
+      recencyTimestamp: news.recencyTimestamp || 0,
+      matchedTags: (match.matchedTags || []).map((t) => t.tag),
     score: match.score,
   };
-  edl.projectTitle = news.tema;
+  // Regla: el título parte del original del vídeo (lo presentado). El tema es contexto.
+  edl.projectTitle = publishMeta.title;
+  edl.projectTitleSource = publishMeta.titleSource;
   edl.projectDescription = publishMeta.description;
-  // Apply tema as title/headline default only when clip still has generic/empty title.
+  // Solo rellenar títulos/headlines vacíos o genéricos; nunca forzar el tema de la noticia.
   if (Array.isArray(edl.clips)) {
     edl.clips = edl.clips.map((clip) => {
       const title = String(clip.title || "").trim();
       const headline = String(clip.headline || "").trim();
-      const isGeneric = !title || /^(declaraci[oó]n|clip|parte|segmento)/i.test(title);
+      const titleGeneric = !title || isGenericPublishTitle(title, { topicTitle: news.tema || "", slug });
+      const headlineGeneric = !headline || isGenericPublishTitle(headline, { topicTitle: news.tema || "", slug });
+      const fallback = cleanOriginalTitle(video?.title || "", 100) || publishMeta.title;
       return {
         ...clip,
-        title: isGeneric ? news.tema : clip.title,
-        headline: (!headline || /^(declaraci[oó]n|clip|parte|segmento)/i.test(headline)) ? news.tema : clip.headline,
+        title: titleGeneric ? fallback : clip.title,
+        headline: headlineGeneric ? fallback : clip.headline,
       };
     });
   }
@@ -850,15 +950,15 @@ export async function processQueue(opts) {
 
       // Save news context + publish metadata
       const matchPayload = { ...finalMatch, ranked: rematch.ranked || [], ambiguous: rematch.ambiguous };
-      writeNewsArtifacts({ slug: item.slug, news, video, match: matchPayload });
-      ensureNewsOnEdl(item.slug, news, video, matchPayload);
+      writeNewsArtifacts({ slug: item.slug, news, video, match: matchPayload, cfg, logger: log, clipText: transcriptText });
+      ensureNewsOnEdl(item.slug, news, video, matchPayload, { cfg, logger: log, clipText: transcriptText });
 
       // 4) Tighten (best effort)
       try {
         log.info("Aplicando tighten", { slug: item.slug });
         reelCmdOrThrow(["tighten", "--slug", item.slug], { stdio: "pipe" });
         // tighten recalculates from EDL; re-apply news metadata
-        ensureNewsOnEdl(item.slug, news, video, matchPayload);
+        ensureNewsOnEdl(item.slug, news, video, matchPayload, { cfg, logger: log, clipText: transcriptText });
       } catch (err) {
         log.warn("Tighten no aplicado", { slug: item.slug, error: err.message });
       }
@@ -889,8 +989,8 @@ export async function processQueue(opts) {
           const partSlug = part?.slug;
           if (!partSlug) continue;
           if (partSlug === selectedPart) {
-            writeNewsArtifacts({ slug: partSlug, news, video, match: matchPayload });
-            ensureNewsOnEdl(partSlug, news, video, matchPayload);
+            writeNewsArtifacts({ slug: partSlug, news, video, match: matchPayload, cfg, logger: log, clipText: transcriptText });
+            ensureNewsOnEdl(partSlug, news, video, matchPayload, { cfg, logger: log, clipText: transcriptText });
             reelCmdOrThrow(["compose", "--slug", partSlug, "--force"]);
           } else {
             // Limpiar carpetas de partes descartadas (generadas por split) para evitar ruido.
@@ -918,13 +1018,13 @@ export async function processQueue(opts) {
       }
 
       // Refresh news artifacts after compose/split (solo slugs finales, no descartados)
-      writeNewsArtifacts({ slug: item.slug, news, video, match: matchPayload });
-      ensureNewsOnEdl(item.slug, news, video, matchPayload);
+      writeNewsArtifacts({ slug: item.slug, news, video, match: matchPayload, cfg, logger: log, clipText: transcriptText });
+      ensureNewsOnEdl(item.slug, news, video, matchPayload, { cfg, logger: log, clipText: transcriptText });
       for (const s of finalSlugs) {
         if (s === item.slug) continue;
         if (!exists(path.join(ROOT, "reels", "work", s))) continue;
-        writeNewsArtifacts({ slug: s, news, video, match: matchPayload });
-        ensureNewsOnEdl(s, news, video, matchPayload);
+        writeNewsArtifacts({ slug: s, news, video, match: matchPayload, cfg, logger: log, clipText: transcriptText });
+        ensureNewsOnEdl(s, news, video, matchPayload, { cfg, logger: log, clipText: transcriptText });
       }
 
       // 6) Export (opcional, requiere aprobación explícita)

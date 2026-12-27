@@ -2,6 +2,20 @@
 
 Flujo semiautomático para crear Reels verticales (1080x1920, 30 fps, <= 55 s) a partir de declaraciones políticas reales. Usa OpenCode como orquestador y HyperFrames como motor de composición. Mantiene el audio original y no genera voz ni narración.
 
+## Metadatos de publicación
+
+Al seleccionar, ajustar o subir un vídeo, el sistema genera un título reescrito a partir del título original y la transcripción del clip. OpenCode se usa por defecto para proponer el título y tags; la salida se valida contra las fuentes y existe un fallback local si el modelo no está disponible.
+
+```bash
+# Opcional: fijar un modelo disponible en tu configuración de OpenCode
+export OPENCODE_METADATA_MODEL="provider/model"
+
+# Desactivar la IA y usar únicamente el fallback local
+export TITLE_AI=0
+```
+
+La noticia relacionada se elige entre las coincidencias válidas por `fecha_analisis` más reciente. YouTube recibe tags; Facebook los incorpora como hashtags en la descripción.
+
 ## Requisitos
 
 - Node.js 22+

@@ -177,7 +177,7 @@ export function rankNewsForVideo(video, newsIndex, opts = {}) {
   const minStrongScore = Number.isFinite(opts.minStrongScore) ? opts.minStrongScore : minScore + 2;
   const rankedAll = newsIndex
     .map((news) => ({ news, ...scoreVideoAgainstNews(video, news, opts) }))
-    .sort((a, b) => b.score - a.score || b.nonGenericMatchCount - a.nonGenericMatchCount || b.anchorCount - a.anchorCount || b.strongMatchCount - a.strongMatchCount);
+    .sort((a, b) => b.score - a.score || b.nonGenericMatchCount - a.nonGenericMatchCount || b.anchorCount - a.anchorCount || b.strongMatchCount - a.strongMatchCount || (b.news.recencyTimestamp || 0) - (a.news.recencyTimestamp || 0));
 
   const accepted = rankedAll.filter((r) => {
     if (r.score < minScore) return false;
@@ -189,6 +189,13 @@ export function rankNewsForVideo(video, newsIndex, opts = {}) {
     return false;
   });
 
+  // Una vez superado el umbral de relevancia, presentar la noticia más reciente.
+  // La puntuación sigue siendo el desempate para no sustituir una coincidencia clara
+  // por otra apenas relacionada.
+  accepted.sort((a, b) => (b.news.recencyTimestamp || 0) - (a.news.recencyTimestamp || 0)
+    || b.score - a.score
+    || b.nonGenericMatchCount - a.nonGenericMatchCount
+    || b.anchorCount - a.anchorCount);
   const best = accepted[0] || null;
   const second = accepted[1] || null;
   const borderlineBest = (!best && rankedAll[0] && rankedAll[0].score >= minScore) ? rankedAll[0] : null;

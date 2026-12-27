@@ -448,24 +448,172 @@ function normalizeText(s) {
     .trim();
 }
 
+function stripTrailingJunk(s) {
+  return String(s || "")
+    .replace(/\s*[|·•—–]+\s*$/g, "")
+    .replace(/\s*[-:;,]\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeShoutingTitle(text) {
+  const t = normalizeSpaces(text);
+  if (!t) return t;
+  const letters = (t.match(/\p{L}/gu) || []);
+  if (letters.length < 12) return t;
+  const upper = letters.filter((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase()).length;
+  const ratio = upper / letters.length;
+  if (ratio < 0.72) return t;
+
+  const acronymAllow = new Set(["PSOE", "PP", "VOX", "UGT", "CCOO", "ERC", "PNV", "BILDU", "EH", "UP", "IU", "JXCAT", "JUNTS", "CUP", "PCE", "CS", "ONU", "UE", "OTAN", "IVA", "IRPF", "PIB", "BOE", "TS", "TC", "CGPJ", "FMI", "BBC", "CNN", "RTVE", "TVE", "EEUU", "MIR", "DANA", "AVE", "SNCF", "CASO", "VITO"]); // VITO no es sigla, pero evitamos false set; se filtra abajo
+  // limpiar accidental
+  acronymAllow.delete("VITO");
+  acronymAllow.delete("CASO");
+
+  // Sentence case (no Title Case): solo primera letra y tras puntuación fuerte.
+  const lower = t.toLocaleLowerCase("es-ES");
+  let out = lower.replace(/(^|[.!?¡¿]\s+|["“(])(\p{L})/gu, (m, p, ch) => p + ch.toLocaleUpperCase("es-ES"));
+  // Asegurar primera letra mayúscula
+  out = out.replace(/^(\s*["“(]*)(\p{L})/u, (m, p, ch) => p + ch.toLocaleUpperCase("es-ES"));
+
+  // Restaurar siglas conocidas.
+  out = out.split(/(\s+)/).map((token) => {
+    const raw = token.replace(/^[^0-9\p{L}.]+|[^0-9\p{L}.]+$/gu, "");
+    const rawUpper = raw.toLocaleUpperCase("es-ES").replace(/\./g, "");
+    if (!raw) return token;
+    if (acronymAllow.has(rawUpper)) return token.replace(raw, rawUpper);
+    return token;
+  }).join("");
+
+  return out;
+}
+
+function hasUnbalancedQuotes(s) {
+  const dq = (String(s || "").match(/"/g) || []).length;
+  const sq = (String(s || "").match(/'/g) || []).length;
+  return dq % 2 === 1 || sq % 2 === 1;
+}
+
+function trimToTitleLimit(text, max = 100) {
+  let t = normalizeSpaces(text);
+  if (!t) return "";
+  if (t.length <= max) return stripTrailingJunk(t);
+  const cut = t.slice(0, max + 1);
+  const seps = [
+    cut.lastIndexOf(" | "),
+    cut.lastIndexOf(" — "),
+    cut.lastIndexOf(" - "),
+    cut.lastIndexOf(": "),
+    cut.lastIndexOf("; "),
+    cut.lastIndexOf(", "),
+    cut.lastIndexOf(" "),
+  ];
+  const sep = Math.max(...seps);
+  t = (sep >= 35 ? cut.slice(0, sep) : cut.slice(0, max)).trim();
+  t = stripTrailingJunk(t);
+  // Evitar terminación rota (preposición/artículo suelto al final).
+  const weakEnd = /^(de|del|al|a|ante|bajo|con|contra|en|entre|hacia|hasta|para|por|según|sin|sobre|tras|y|o|u|e|que|el|la|los|las|un|una|unos|unas|su|sus|lo|le|se|es|son|ha|han)$/i;
+  let words = t.split(/\s+/).filter(Boolean);
+  while (words.length > 4 && weakEnd.test(words[words.length - 1].replace(/[^\p{L}]/gu, ""))) {
+    words.pop();
+  }
+  t = words.join(" ").trim();
+  t = stripTrailingJunk(t);
+  if (hasUnbalancedQuotes(t)) {
+    const dq = (t.match(/"/g) || []).length;
+    if (dq % 2 === 1) t = t.replace(/"([^"]*)$/, "$1").trim();
+    const sq = (t.match(/'/g) || []).length;
+    if (sq % 2 === 1) t = t.replace(/'([^']*)$/, "$1").trim();
+    t = stripTrailingJunk(t);
+  }
+  return t;
+}
+
 export function sanitizePublishTitle(text, max = 100) {
   let t = normalizeSpaces(text)
     .replace(/^["'“”¿¡\s]+/, "")
     .replace(/["'”\s]+$/, "")
-    .replace(/\s*[|·•]\s*(El Panoramax|Reel|Shorts?)\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!t) return "";
-  // recorte suave por separador natural
-  if (t.length > max) {
-    const cut = t.slice(0, max + 1);
-    const sep = Math.max(cut.lastIndexOf(" | "), cut.lastIndexOf(" - "), cut.lastIndexOf(": "), cut.lastIndexOf("; "), cut.lastIndexOf(", "));
-    if (sep >= 35) t = cut.slice(0, sep).trim();
-    else t = cut.slice(0, max).trim();
-  }
-  t = t.replace(/[,:;\-\s]+$/, "").trim();
-  if (t.length > 0) t = t.charAt(0).toUpperCase() + t.slice(1);
+  t = stripChannelJunkSuffix(t);
+  t = normalizeShoutingTitle(t);
+  t = trimToTitleLimit(t, max);
+  t = stripTrailingJunk(t);
+  if (t.length > 0) t = t.charAt(0).toLocaleUpperCase("es-ES") + t.slice(1);
   return t;
+}
+
+function stripChannelJunkSuffix(text) {
+  let t = normalizeSpaces(text);
+  if (!t) return t;
+  // Quitar sufijos de marca propios
+  t = t.replace(/\s*[|·•]\s*(El Panoramax|Reel|Shorts?)\s*$/ig, "").trim();
+  // Quitar sufijo tipo " | Canal 24h" / " · Programa" (patrón típico YouTube)
+  const pipeParts = t.split(/\s*[|·•]\s*/);
+  if (pipeParts.length > 1) {
+    const last = pipeParts[pipeParts.length - 1].trim();
+    const head = pipeParts.slice(0, -1).join(" | ").trim();
+    const lastWords = last.split(/\s+/).filter(Boolean).length;
+    const looksChannelish = lastWords <= 6 && !/[.!?]/.test(last) && head.length >= 10;
+    if (looksChannelish) t = head;
+  }
+  // Quitar sufijos "- YouTube" / "en YouTube"
+  t = t.replace(/\s*[-–—]\s*YouTube\s*$/i, "").trim();
+  return t;
+}
+
+export function cleanOriginalTitle(text, max = 100) {
+  let t = normalizeSpaces(text)
+    .replace(/^["'“”¿¡\s]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return "";
+
+  t = stripChannelJunkSuffix(t);
+
+  // Normalizar gritos de canal (ALL CAPS) antes de recortar.
+  t = normalizeShoutingTitle(t);
+
+  // Quitar comilla final suelta típica de títulos truncados: ..."normalidad
+  const dq = (t.match(/"/g) || []).length;
+  if (dq % 2 === 1) {
+    if (/"[^"]+$/.test(t) && !t.endsWith('"')) t = `${t}"`;
+    else t = t.replace(/"([^"]*)$/, "$1").trim();
+  }
+  const sq = (t.match(/'/g) || []).length;
+  if (sq % 2 === 1) t = t.replace(/'([^']*)$/, "$1").trim();
+
+  t = trimToTitleLimit(t, max);
+  t = stripTrailingJunk(t);
+  if (t.length > 0) t = t.charAt(0).toLocaleUpperCase("es-ES") + t.slice(1);
+  return t;
+}
+
+export function isSlugLikeTitle(text, slug = "") {
+  const t = normalizeSpaces(text);
+  if (!t) return false;
+  const norm = normalizeText(t);
+  const slugNorm = normalizeText(String(slug || "").replace(/[-_]+/g, " "));
+  if (slugNorm && norm === slugNorm) return true;
+  if (slugNorm && slugNorm.length >= 12 && (norm.includes(slugNorm) || slugNorm.includes(norm))) return true;
+  if (/^auto\s+\d{8}\b/i.test(t)) return true;
+  // Título generado a partir del slug (espacios en vez de guiones, puede llevar sufijo part-xxx)
+  if (/^auto\s+\d{8}\b/i.test(String(slug || "")) && norm === slugNorm) return true;
+  return false;
+}
+
+export function isGenericPublishTitle(text, { topicTitle = "", slug = "" } = {}) {
+  const t = sanitizePublishTitle(text, 140);
+  if (!t) return true;
+  const norm = normalizeText(t);
+  const topicNorm = normalizeText(topicTitle || "");
+  if (topicNorm && norm === topicNorm) return true;
+  if (isSlugLikeTitle(t, slug)) return true;
+  if (/^(reel|clip|video|parte|segmento)(\s+\d+)?$/i.test(t)) return true;
+  // Muy genérico / sin hecho concreto
+  if (/^(declaraciones?|comparecencia|rueda de prensa|entrevista|acto|discurso|mensaje)(\s|$)/i.test(t) && t.split(/\s+/).length <= 5) return true;
+  return false;
 }
 
 function transcriptTextForRanges(words, ranges) {
@@ -496,49 +644,184 @@ function titleSpecificityScore(title) {
   return tokens.length + hasNumber + hasNameLike + lenScore;
 }
 
-export function derivePublishTitle({ edl = null, transcriptWords = [], originalTitle = "", topicTitle = "", slug = "" } = {}) {
-  const topic = sanitizePublishTitle(topicTitle || "", 100);
-  const original = sanitizePublishTitle(originalTitle || "", 100);
+function looksBrokenTitle(text) {
+  const t = normalizeSpaces(text);
+  if (!t) return true;
+  if (/[,:;\-]$/.test(t)) return true;
+  if (/\b(de|del|la|el|los|las|y|a|en|que|con|por|para|su|sus|un|una)\s*$/i.test(t)) return true;
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length < 3) return true;
+  return false;
+}
+
+function clipAngleFromText(text, { max = 56 } = {}) {
+  const clean = normalizeSpaces(text).replace(/^["'“”¿¡\s]+/, "").replace(/["'”\s]+$/, "");
+  if (!clean) return "";
+  const parts = clean
+    .split(/(?<=[.!?])\s+|\s+[—-]\s+|[;:]\s+/)
+    .map((s) => normalizeSpaces(s))
+    .filter((s) => s.length >= 12);
+  const pick = parts[0] || clean;
+  let out = pick;
+  if (out.length > max) {
+    const cut = out.slice(0, max + 1);
+    const sep = Math.max(cut.lastIndexOf(", "), cut.lastIndexOf(" "), cut.lastIndexOf("; "));
+    out = (sep >= 20 ? cut.slice(0, sep) : cut.slice(0, max)).trim();
+  }
+  out = stripTrailingJunk(out);
+  if (out.length < 12) return "";
+  return out.charAt(0).toLocaleUpperCase("es-ES") + out.slice(1);
+}
+
+function titleAnchorScore(candidate, originalTitle) {
+  const cand = normalizeText(candidate);
+  const orig = normalizeText(originalTitle);
+  if (!cand || !orig) return 0;
+  if (cand === orig) return 1;
+  const origTokens = tokenizeForTitleMatch(originalTitle);
+  const candTokens = tokenizeForTitleMatch(candidate);
+  if (!origTokens.length) return cand.includes(orig.slice(0, Math.min(20, orig.length))) ? 0.6 : 0;
+  const overlap = origTokens.filter((t) => candTokens.includes(t)).length;
+  const ratio = overlap / origTokens.length;
+  const prefix = orig.slice(0, Math.min(28, orig.length));
+  const prefixHit = prefix && cand.includes(prefix) ? 0.25 : 0;
+  return Math.min(1, ratio * 0.85 + prefixHit);
+}
+
+export function lintPublishTitle(title, { originalTitle = "", topicTitle = "", slug = "" } = {}) {
+  const t = normalizeSpaces(title);
+  const warnings = [];
+  if (!t) { warnings.push("vacío"); return { ok: false, warnings, score: 0 }; }
+  if (t.length < 20) warnings.push("demasiado-corto");
+  if (t.length > 100) warnings.push("demasiado-largo");
+  if (t.length > 72) warnings.push("largo-para-preview");
+  if (/[,:;\-|]$/.test(t)) warnings.push("terminación-rota");
+  if (/\b(de|del|la|el|los|las|y|a|en|que|con|por|para|su|sus|un|una)\s*$/i.test(t)) warnings.push("terminación-incompleta");
+  if (hasUnbalancedQuotes(t)) warnings.push("comillas-desbalanceadas");
+  const letters = (t.match(/\p{L}/gu) || []);
+  const upper = letters.filter((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase()).length;
+  if (letters.length >= 12 && upper / letters.length > 0.72) warnings.push("exceso-mayúsculas");
+  if (isGenericPublishTitle(t, { topicTitle, slug })) warnings.push("genérico");
+  if (originalTitle) {
+    const anchor = titleAnchorScore(t, originalTitle);
+    if (anchor < 0.2) warnings.push("poco-anclado-al-original");
+  }
+  const score = Math.max(0, 10 - warnings.length * 1.5 + (t.length >= 35 && t.length <= 72 ? 1 : 0));
+  return { ok: !warnings.some((w) => ["vacío", "terminación-rota", "terminación-incompleta", "genérico"].includes(w)), warnings, score };
+}
+
+function clipIsSpecificForPart(clipText, originalTitle) {
+  const clipTokens = tokenizeForTitleMatch(clipText);
+  const origTokens = new Set(tokenizeForTitleMatch(originalTitle));
+  if (!clipTokens.length) return false;
+  const novel = clipTokens.filter((t) => !origTokens.has(t));
+  return novel.length >= 2;
+}
+
+export function derivePublishTitle({ edl = null, transcriptWords = [], originalTitle = "", topicTitle = "", slug = "", partIndex = null, partTotal = null } = {}) {
+  const topic = cleanOriginalTitle(topicTitle || "", 100);
+  const original = cleanOriginalTitle(originalTitle || "", 100);
   const selected = Array.isArray(edl?.clips) ? edl.clips.filter((c) => c && c.selected) : [];
   const primary = selected[0] || null;
+  const nParts = Number(partTotal) || 0;
+  const partNum = Number(partIndex) || 0;
+  const isMultiPart = partNum > 0 && (nParts > 1 || nParts === 0);
 
-  // 1) Si el usuario ya curó un headline/título en la EDL y no es genérico, respetarlo.
+  // 1) Edición manual humana: máxima prioridad (decisión editorial).
   const curated = sanitizePublishTitle(primary?.headline || primary?.title || "", 100);
-  const curatedIsTopic = topic && curated && normalizeText(curated) === normalizeText(topic);
+  const curatedManual = curated && !isGenericPublishTitle(curated, { topicTitle: topic, slug });
 
-  // 2) Titular extractivo desde lo que realmente se dice en el clip seleccionado.
+  // 2) Señal extractiva del clip (solo apoyo factual, nunca inventa).
   let extractive = "";
+  let clipText = "";
   if (primary) {
     const ranges = Array.isArray(primary.ranges) && primary.ranges.length
       ? primary.ranges
       : (typeof primary.start === "number" && typeof primary.end === "number" ? [{ start: primary.start, end: primary.end }] : []);
-    const clipText = transcriptTextForRanges(transcriptWords, ranges) || normalizeSpaces(primary.quote || "");
+    clipText = transcriptTextForRanges(transcriptWords, ranges) || normalizeSpaces(primary.quote || "");
     extractive = sanitizePublishTitle(suggestHeadline(clipText) || suggestTitle(clipText) || "", 100);
   }
 
-  // 3) Base "título original del vídeo" + ajuste por especificidad del clip.
-  // Regla: priorizar un título con sentido y fiel al clip; usar el título original como base
-  // cuando ya encaja o cuando no hay señal extractiva fiable.
-  const originalTokens = new Set(tokenizeForTitleMatch(original));
-  const extractiveTokens = tokenizeForTitleMatch(extractive);
-  const originalMatchesClip = extractiveTokens.length
-    ? extractiveTokens.filter((t) => originalTokens.has(t)).length >= Math.min(2, extractiveTokens.length)
-    : false;
-
   let title = "";
   let source = "fallback";
+  const warnings = [];
 
-  if (curated && !curatedIsTopic) {
+  if (curatedManual) {
+    // Respeta la edición humana. Si además ancla al original, mejor; si no, igual se respeta.
     title = curated;
     source = "edl";
-  } else if (extractive && (!original || !originalMatchesClip || titleSpecificityScore(extractive) >= titleSpecificityScore(original) + 0.5)) {
-    // El clip es más específico: usar extractivo (fiel al audio), que es "modificación" respecto al título original genérico.
-    title = extractive;
-    source = "clip-transcript";
+    if (original && titleAnchorScore(curated, original) < 0.15) warnings.push("curated-desanclado-del-original");
   } else if (original) {
+    // Regla principal: el título original de YouTube es la BASE (máximo peso).
     title = original;
     source = "original-video-title";
+
+    const broken = looksBrokenTitle(original);
+    const originalLint = lintPublishTitle(original, { originalTitle: original, topicTitle: topic, slug });
+
+    if (broken) {
+      // Original roto/truncado: no publicarlo tal cual. Preferir extractivo factual del clip.
+      if (extractive) {
+        title = sanitizePublishTitle(extractive, 100);
+        source = "clip-transcript";
+      } else {
+        // Sin extractivo: salvar el núcleo del original.
+        title = trimToTitleLimit(original, 90) || original;
+        source = "original-video-title";
+      }
+    } else if (isMultiPart) {
+      // Multi-parte: base = original (peso máximo). Añadir ángulo del clip solo si aporta diferenciación real.
+      const angle = clipAngleFromText(clipText, { max: 52 });
+      const canDifferentiate = angle && clipIsSpecificForPart(clipText, original) && titleAnchorScore(angle, original) < 0.95;
+      if (canDifferentiate) {
+        const base = trimToTitleLimit(original, 58);
+        const combined = sanitizePublishTitle(`${base}: ${angle}`, 100);
+        if (combined && titleAnchorScore(combined, original) >= 0.35) {
+          title = combined;
+          source = "original-video-title+clip";
+        } else {
+          title = original;
+          source = "original-video-title";
+        }
+      } else {
+        // Sin ángulo fiable: mantener original. (La diferenciación real es el clip/parte.)
+        title = original;
+        source = "original-video-title";
+      }
+    } else {
+      // Caso normal: el original es la base factual, pero nunca se publica
+      // literalmente. El fallback construye un titular distinto con el ángulo
+      // que aparece en el clip.
+      const tooLong = original.length > 95;
+      const genericOriginal = isGenericPublishTitle(original, { topicTitle: topic, slug }) || titleSpecificityScore(original) < 3.5;
+      if (tooLong) {
+        title = trimToTitleLimit(original, 92);
+        source = "original-video-title";
+      }
+      if (extractive && normalizeText(extractive) !== normalizeText(original)) {
+        const angle = clipAngleFromText(clipText, { max: genericOriginal ? 58 : 46 }) || extractive;
+        const base = trimToTitleLimit(original, genericOriginal ? 48 : 54);
+        const extractiveTitle = sanitizePublishTitle(extractive, 100);
+        // Cuando la transcripción ya produce un titular factual anclado al
+        // original, es preferible evitar una construcción mecánica redundante.
+        if (extractiveTitle && titleAnchorScore(extractiveTitle, original) >= 0.2) {
+          title = extractiveTitle;
+          source = "original-video-title+clip";
+        } else {
+          const combined = sanitizePublishTitle(`${base}: ${angle}`, 100);
+          if (combined && normalizeText(combined) !== normalizeText(original) && titleAnchorScore(combined, original) >= 0.2) {
+            title = combined;
+            source = "original-video-title+clip";
+          }
+        }
+      }
+      // Si el original es bueno (caso mayoritario), se queda intacto.
+      if (!originalLint.ok && originalLint.warnings.includes("poco-anclado-al-original")) {
+        // no debería ocurrir (es el propio original), ignorar
+      }
+    }
   } else if (extractive) {
+    // Sin original: usar extractivo del clip (factual).
     title = extractive;
     source = "clip-transcript";
   } else if (topic) {
@@ -549,12 +832,18 @@ export function derivePublishTitle({ edl = null, transcriptWords = [], originalT
     source = "slug";
   }
 
+  // Garantía final: título limpio y no vacío.
+  title = sanitizePublishTitle(title, 100) || cleanOriginalTitle(original, 100) || sanitizePublishTitle(topic, 100) || "Reel";
+  const lint = lintPublishTitle(title, { originalTitle: original, topicTitle: topic, slug });
+
   return {
     title,
     source,
     topicTitle: topic,
     originalTitle: original,
     extractiveTitle: extractive,
+    warnings: [...warnings, ...lint.warnings],
+    qualityScore: lint.score,
   };
 }
 
@@ -774,64 +1063,52 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
 
         // Reveal palabra por palabra: un clip por paso, acumulando palabras.
         // Importante: los clips comparten posición/z-index, así que NO pueden solaparse.
-        const frameGap = 1 / TARGET.fps; // 1 frame a 30fps
+        // Solución: clips contiguos con frontera compartida (end[i] == start[i+1]) => sin huecos ni solapes.
+        const minStep = 0.02;
         const steps = [];
         for (let wi = 0; wi < words.length; wi++) {
           const w = words[wi];
           const next = words[wi + 1];
-          let stepStart = Math.max(cue.start, Number(w.start) || cue.start);
-          let stepEnd = next
-            ? Math.max(stepStart + 0.12, Number(next.start) || Number(w.end) || stepStart + 0.25)
-            : Math.max(cue.end, lastHoldEnd);
-          if (wi === words.length - 1) stepEnd = Math.max(stepEnd, lastHoldEnd, cue.end);
-          const hardEnd = next
-            ? Math.min(cue.end, maxEnd, Math.max(stepStart + frameGap, (Number(next.start) || stepStart + frameGap) - frameGap))
-            : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
-          stepEnd = Math.min(stepEnd, hardEnd);
-          if (stepEnd <= stepStart) stepEnd = Math.min(hardEnd, stepStart + frameGap);
-          steps.push({ wi, stepStart, stepEnd, hardEnd });
+          const rawStart = Math.max(cue.start, Number(w.start) || cue.start);
+          const rawNextStart = next ? Math.max(cue.start, Number(next.start) || Number(w.end) || rawStart + minStep) : null;
+          steps.push({ wi, rawStart, rawNextStart });
         }
 
-        // Segunda pasada: garantizar no solape entre pasos consecutivos.
-        for (let i = 0; i < steps.length - 1; i++) {
-          const cur = steps[i];
-          const nxt = steps[i + 1];
-          const maxEndByNext = nxt.stepStart - frameGap;
-          if (cur.stepEnd > maxEndByNext) cur.stepEnd = Math.max(cur.stepStart + 0.02, maxEndByNext);
-        }
-        // Ajuste final por límites.
+        const maxEndCap = Math.min(maxEnd, nextCueStart);
+        const holdEnd = Math.min(maxEndCap, Math.max(cue.end, cue.end + 0.45));
+        // Si el siguiente cue está cerca, unir de forma contigua para evitar parpadeo; si hay pausa larga, respetar silencio.
+        const endCap = (nextCueStart - cue.end <= 0.5) ? maxEndCap : holdEnd;
+        let cursor = cue.start;
+        let prevEndR = null;
         for (let i = 0; i < steps.length; i++) {
-          const cur = steps[i];
-          const nextStep = steps[i + 1];
-          const cap = nextStep ? (nextStep.stepStart - frameGap) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
-          if (cur.stepEnd > cap) cur.stepEnd = cap;
-          if (cur.stepStart >= cur.stepEnd) {
-            const minEnd = cur.stepStart + 0.02;
-            if (!nextStep || minEnd <= nextStep.stepStart - frameGap) cur.stepEnd = Math.min(cap, minEnd);
-            else cur.stepEnd = cur.stepStart; // se omite
+          const { wi, rawStart, rawNextStart } = steps[i];
+          const isLast = i === steps.length - 1;
+          const start = Math.max(cursor, rawStart);
+          let end = isLast ? endCap : Math.max(start + minStep, rawNextStart ?? (start + minStep));
+          const hardCap = isLast ? endCap : Math.min(maxEndCap, Math.max(start + minStep, rawNextStart ?? end));
+          end = Math.min(end, hardCap);
+          if (end - start < minStep) {
+            if (isLast && endCap - cursor >= minStep) {
+              // extender último paso hasta el final disponible
+              end = endCap;
+            } else {
+              // paso degenerado: mantener cursor (se fusiona visualmente con el siguiente)
+              continue;
+            }
           }
-        }
 
-        let prevEnd = -1;
-        for (let i = 0; i < steps.length; i++) {
-          const { wi } = steps[i];
-          let { stepStart, stepEnd } = steps[i];
-          const nextStep = steps[i + 1];
-          if (prevEnd >= 0 && stepStart < prevEnd + frameGap) stepStart = round2(prevEnd + frameGap);
-          if (stepStart < cue.start) stepStart = cue.start;
-          const cap = nextStep ? (nextStep.stepStart - frameGap) : Math.min(maxEnd, Math.max(cue.end, nextCueStart - frameGap));
-          if (stepEnd > cap) stepEnd = cap;
-          if (stepEnd <= stepStart) continue;
-
-          let startR = round2(stepStart);
-          let endR = round2(stepEnd);
-          if (endR <= startR) endR = round2(startR + 0.02);
-          if (nextStep) {
-            const nextStartR = round2(Math.max(nextStep.stepStart, startR + 0.02));
-            if (endR > round2(nextStartR - 0.01)) endR = round2(Math.max(startR + 0.02, nextStartR - 0.04));
+          // Contigüidad exacta tras redondeo: reutilizar frontera anterior (sin gap, sin solape).
+          const startR = prevEndR !== null ? prevEndR : round2(Math.max(cue.start, start));
+          let endR = round2(isLast ? Math.max(end, endCap) : end);
+          if (endR <= startR) {
+            // solo si hay margen real tras redondeo; si no, saltar sin avanzar frontera
+            const minEndR = round2(startR + minStep);
+            if (isLast && endCap > startR) endR = round2(endCap);
+            else if (minEndR > startR && minEndR <= round2(hardCap)) endR = minEndR;
+            else continue;
           }
           const stepDur = round2(endR - startR);
-          if (stepDur < 0.02) continue;
+          if (stepDur < minStep) continue;
 
           const renderedWords = words.map((ww, idx) => {
             const cls = idx < wi ? "word shown" : idx === wi ? "word active" : "word pending";
@@ -841,7 +1118,8 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
           blocks.push(`      <div id="${cueId}-w${wi + 1}" class="clip caption-cue caption-reveal" data-start="${startR}" data-duration="${stepDur}" data-track-index="3" data-track-kind="graphics" style="position:absolute;left:64px;right:140px;bottom:360px;z-index:30;pointer-events:none;">
         <div class="caption-inner"><p class="caption-text">${renderedWords}</p></div>
       </div>`);
-          prevEnd = startR + stepDur;
+          prevEndR = endR;
+          cursor = endR; // frontera compartida: siguiente empieza exactamente donde termina este
         }
       }
     }
