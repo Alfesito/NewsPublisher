@@ -30,11 +30,12 @@ Usa esta skill al redactar títulos, subtítulos, identificaciones y composició
 
 - Formato 1080x1920, 30 fps.
 - Branding discreto de El Panoramax.
-- **Sin rótulo de título de noticia** (no headline/titular en pantalla). Sin rótulo de contexto superior.
-- Mostrar solo: **marca EL PANORAMAX + subtítulos en español**.
+- **Portada (primer fotograma, ~0.033s por defecto):** frame real del vídeo (recorte/encuadre 9:16 de calidad) + marca `EL PANORAMAX` + gancho textual **fiel** (derivado del headline/EDL). El gancho debe ser corto, legible y no inventado. Sirve como miniatura/primer frame.
+- **Sin rótulo de título de noticia durante los clips** (no headline/titular en pantalla durante la declaración). Sin rótulo de contexto superior.
+- Mostrar durante el vídeo: **marca EL PANORAMAX + subtítulos en español**.
 - Márgenes de seguridad (UI de Reels/TikTok/Shorts): respetar zonas seguras para no quedar bajo botones/overlays de la plataforma.
   - Marca (top-left): `left >= 64px`, `top >= 200px`.
-  - Subtítulos (zona inferior): `left >= 64px`, `right >= 140px`, `bottom >= 360px`.
+  - Gancho de portada / subtítulos (zona inferior): `left >= 64px`, `right >= 140px`, `bottom >= 360px`.
 - Texto dentro de zonas seguras; no tapar caras ni rótulos relevantes.
 - Movimiento permitido para retención: micro-zoom sutil sobre el mismo plano y animación de subtítulo (reveal/palabra activa). Sin voz en off, sin música por defecto, sin material inventado.
 

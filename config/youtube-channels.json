@@ -6,6 +6,7 @@
   "minRelevanceScore": 6,
   "maxAgeHours": 24,
   "maxDurationSeconds": 300,
+  "publishTargets": ["youtube"],
   "channels": [
     {
       "name": "Diario AS",

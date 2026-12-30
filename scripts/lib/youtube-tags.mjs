@@ -261,18 +261,39 @@ export function buildTagPool(entries = [], context = {}) {
   return pool;
 }
 
+function hasContextSignal(context = {}) {
+  const text = [context.originalTitle, context.topicTitle, context.clipText, context.newsTema, context.description]
+    .filter(Boolean).join(" ").trim();
+  return text.length >= 8;
+}
+
 export function selectTagsFromPool(pool = [], { limit = 12, minScore = 1.2, context = {} } = {}) {
   const out = [];
   const seen = new Set();
+  const ctx = hasContextSignal(context);
   for (const item of Array.isArray(pool) ? pool : []) {
     if (!item || !item.key || seen.has(item.key)) continue;
     if (isGenericViralTag(item.tag)) continue;
     const relevance = Number(item.relevance || scoreTagRelevance(item.tag, context));
     const viral = Number(item.viralScore || 0);
-    // Regla: debe ser real (está en pool) y además aplicable o claramente viral-del-nicho con alguna relación.
-    const applicable = relevance >= 1.5 || (relevance >= 0.5 && viral >= 2.5) || (item.sources || []).includes("source-video") && relevance >= 0.5;
+    const sources = Array.isArray(item.sources) ? item.sources : [];
+    const sourceOnly = sources.length > 0 && sources.every((s) => s === "source-video");
+
+    // Regla: tag real/observado y relevante al contenido del clip/tema.
+    // Evita contaminar con tags del vídeo fuente cuando el tema real es otro.
+    let applicable;
+    if (ctx) {
+      // Con contexto: exigir relación real con el tema/clip/título.
+      // Permite tags virales del nicho solo si también muestran relación.
+      applicable = relevance >= 2
+        || (relevance >= 1.5 && viral >= 1.5)
+        || (relevance >= 1 && viral >= 3 && !sourceOnly);
+    } else {
+      // Sin contexto: fallback conservador al comportamiento previo.
+      applicable = relevance >= 1.5 || (relevance >= 0.5 && viral >= 2.5) || (sourceOnly && relevance >= 0.5);
+    }
     if (!applicable) continue;
-    if (Number(item.score || 0) < minScore && !(item.sources || []).includes("source-video")) continue;
+    if (Number(item.score || 0) < minScore && !(sourceOnly && !ctx)) continue;
     seen.add(item.key);
     out.push(item.tag);
     if (out.length >= limit) break;

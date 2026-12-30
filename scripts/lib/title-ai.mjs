@@ -32,24 +32,24 @@ function extractCapitalizedNames(s) {
 
 export function buildTitlePrompt({ originalTitle = "", topicTitle = "", clipText = "", speaker = "" } = {}) {
   const src = [
-    originalTitle ? `Título original de YouTube (BASE PRINCIPAL, máxima prioridad): ${originalTitle}` : "",
-    topicTitle ? `Tema/noticia (solo contexto, NO usar como título): ${topicTitle}` : "",
+    originalTitle ? `Título original del vídeo (referencia factual, no copiar literal): ${originalTitle}` : "",
+    topicTitle ? `Tema/noticia (solo contexto para la descripción, NO para alargar el título): ${topicTitle}` : "",
     speaker ? `Interlocutor: ${speaker}` : "",
-    clipText ? `Transcripción del clip seleccionado (fuente factual): ${clipText}` : "",
+    clipText ? `Transcripción del clip seleccionado (fuente factual principal): ${clipText}` : "",
   ].filter(Boolean).join("\n");
 
   return [
     "Eres un editor de titulares para Reels informativos en español (YouTube/Facebook).",
-    "Tarea: escribe UN titular de alta calidad, fiel y claro para el clip.",
+    "Tarea: escribe UN titular corto, directo y fiel sobre lo que se ve/oye en el clip seleccionado.",
     "Reglas obligatorias (por orden de prioridad):",
-    "- USA el título original de YouTube como BASE FACTUAL. Conserva su sujeto y su hecho/claim principal.",
-    "- REESCRÍBELO: no devuelvas el título original literalmente. Haz una versión periodística distinta, clara y natural.",
-    "- Usa la transcripción para concretar el ángulo real del clip, sin añadir información que no aparezca en las fuentes.",
-    "- No sustituyas el hecho principal por un titular nuevo desvinculado.",
-    "- Usa SOLO información presente en la fuente factual (original/clip). NO inventes nombres, cifras, cargos, lugares, causas ni consecuencias.",
+    "- Prioriza lo que muestra/dice el clip. El título debe ser corto y directo (estilo: \"Calma en La Habana pese a las amenazas de Trump\").",
+    "- Usa el título original solo como referencia factual para no desviar el hecho; NO lo copies literal ni lo alargues.",
+    "- NO metas contexto largo en el título (el contexto va en la descripción). El título = lo esencial del clip.",
+    "- Usa SOLO información presente en la fuente factual (clip/original). NO inventes nombres, cifras, cargos, lugares, causas ni consecuencias.",
     "- NO cambies el sentido, NO exageres, NO uses clickbait vacío.",
+    "- NO copies la primera frase del audio literal; resume con claridad periodística.",
     "- Formato: una sola línea, sin hashtags, sin emojis, sin comillas innecesarias.",
-    "- Longitud ideal 45-72 caracteres (máximo 95).",
+    "- Longitud ideal 35-70 caracteres (máximo 90).",
     "- Devuelve únicamente el titular.",
     "",
     "Fuente factual:",
@@ -122,7 +122,8 @@ export function buildMetadataPrompt({ originalTitle = "", topicTitle = "", clipT
     "Eres editor SEO de vídeos políticos informativos en español.",
     "Devuelve exclusivamente un JSON válido, sin markdown:",
     '{"title":"...","tags":["..."]}',
-    "El título debe reescribir el título original sin copiarlo literalmente, conservar el hecho principal y basarse también en la transcripción.",
+    "El título debe ser corto y directo sobre lo que se ve/oye en el clip (ej.: \"Calma en La Habana pese a las amenazas de Trump\").",
+    "No copies el título original literal ni lo alargues con contexto; el contexto va en la descripción.",
     "No inventes nombres, cifras, cargos, lugares ni hechos. No uses hashtags en title.",
   ];
 

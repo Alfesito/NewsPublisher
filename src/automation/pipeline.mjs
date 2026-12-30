@@ -10,6 +10,7 @@ import { rankNewsForVideo } from "./relevance.mjs";
 import { enqueueVideo, markQueueItem, nextQueued, queueSummary } from "./queue.mjs";
 import { cleanOriginalTitle, isGenericPublishTitle } from "../../scripts/lib/reel-utils.mjs";
 import { planViralTags, filterToObservedTags, tagKey, sanitizeObservedTag } from "../../scripts/lib/youtube-tags.mjs";
+import { buildHashtags, selectHashtagsForDescription } from "../../scripts/lib/tags.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, "../..");
@@ -75,6 +76,8 @@ export function loadConfig(configPath) {
   const maxAgeHours = cfg.maxAgeHours === undefined ? 24 : Number(cfg.maxAgeHours);
   const maxDurationSeconds = cfg.maxDurationSeconds === undefined ? 300 : Number(cfg.maxDurationSeconds);
   const rawMinRelevanceScore = Number(cfg.minRelevanceScore);
+  const publishTargetsRaw = Array.isArray(cfg.publishTargets) ? cfg.publishTargets : ["youtube"];
+  const publishTargets = [...new Set(publishTargetsRaw.map((t) => String(t || "").trim().toLowerCase()).filter(Boolean))];
   return {
     version: cfg.version || 1,
     newsSourceUrl: cfg.newsSourceUrl || "https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json",
@@ -84,6 +87,7 @@ export function loadConfig(configPath) {
     maxAgeHours: Number.isFinite(maxAgeHours) && maxAgeHours > 0 ? maxAgeHours : 24,
     maxDurationSeconds: Number.isFinite(maxDurationSeconds) && maxDurationSeconds > 0 ? maxDurationSeconds : 300,
     autoCompose: cfg.autoCompose !== false,
+    publishTargets: publishTargets.length ? publishTargets : ["youtube"],
     channels: channels
       .map((c) => ({
         name: String(c.name || c.url || "canal").trim(),
@@ -104,19 +108,7 @@ export function makeVideoSlug(video, news) {
   return slugify(`auto-${ymd}-${channel}-${tema}-${id}`).slice(0, 71);
 }
 
-function toHashtag(tag) {
-  const clean = String(tag || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9]/g, "");
-  return clean ? `#${clean}` : "";
-}
-
-export function buildHashtags(tags) {
-  return Array.from(new Set((Array.isArray(tags) ? tags : [])
-    .map((t) => toHashtag(t))
-    .filter(Boolean)));
-}
+// buildHashtags se importa de scripts/lib/tags.mjs (fuente única).
 
 export function buildPublishMeta({ news, video, observedTags = null, tagsPlan = null }) {
   const tema = String(news.tema || "").trim();
@@ -148,7 +140,8 @@ export function buildPublishMeta({ news, video, observedTags = null, tagsPlan = 
     : (Array.isArray(video?.observedTags) ? video.observedTags : (Array.isArray(video?.tags) ? video.tags : []));
   for (const t of observedList) push(t);
   const tags = finalTags.slice(0, 30);
-  const hashtags = buildHashtags(tags);
+  // Descripción: pocos hashtags relevantes (marca + top). Metadata YouTube usa `tags` completo.
+  const hashtags = selectHashtagsForDescription(tags, { max: 6, brand: "El Panoramax" });
   const lines = [];
   if (contexto) lines.push(contexto);
   if (newsUrl) {
@@ -178,6 +171,7 @@ export function buildPublishMeta({ news, video, observedTags = null, tagsPlan = 
     sourceVideoUrl: video.url,
     sourceChannel: video.channel || null,
     tags,
+    descriptionHashtags: hashtags,
     tagsSource: Array.isArray(observedTags) ? "youtube-observed" : "brand-only",
     tagsObservedAt: Array.isArray(observedTags) ? nowIso() : null,
     tagsPlan: tagsPlan || null,
@@ -355,6 +349,23 @@ function shouldIgnoreVideo(video, state) {
   return false;
 }
 
+function summarizeCandidates(ranked, limit = 5) {
+  return (Array.isArray(ranked) ? ranked : []).slice(0, limit).map((c) => ({
+    newsId: c?.news?.id || c?.newsId || null,
+    tema: c?.news?.tema || c?.tema || null,
+    url: c?.news?.url || null,
+    score: c?.score ?? null,
+    nonGenericMatchCount: c?.nonGenericMatchCount ?? 0,
+    strongMatchCount: c?.strongMatchCount ?? 0,
+    anchorInTitleOrDesc: c?.anchorInTitleOrDesc ?? false,
+    matchedTags: Array.isArray(c?.matchedTags)
+      ? c.matchedTags.slice(0, 12).map((t) => (t && typeof t === "object"
+        ? { tag: t.tag, score: t.score, inTitle: !!t.inTitle, inDesc: !!t.inDesc }
+        : t))
+      : [],
+  }));
+}
+
 export async function discoverAndQueue(opts) {
   const {
     configPath,
@@ -524,7 +535,7 @@ export async function discoverAndQueue(opts) {
             status: "needs_review",
             reason: "evidencia-insuficiente",
             score: borderline.score,
-            candidates: match.ranked,
+            candidates: summarizeCandidates(match.ranked, 5),
             matchedTags: (borderline.matchedTags || []).map((t) => t.tag),
           };
           log.warn("Vídeo requiere revisión (score sin evidencia suficiente)", { videoId: videoMeta.videoId, title: videoMeta.title, tema: borderline.tema, score: borderline.score, anchorInTitleOrDesc: borderline.anchorInTitleOrDesc, nonGeneric: borderline.nonGenericMatchCount });
@@ -541,7 +552,7 @@ export async function discoverAndQueue(opts) {
           status: "needs_review",
           reason: "coincidencia-ambigua",
           score: match.best.score,
-          candidates: match.ranked,
+          candidates: summarizeCandidates(match.ranked, 5),
           matchedTags: (match.best.matchedTags || []).map((t) => t.tag),
         };
         log.warn("Vídeo requiere revisión (coincidencia ambigua)", { videoId: videoMeta.videoId, title: videoMeta.title, best: match.best.tema, second: match.second?.tema || null, score: match.best.score });
@@ -595,8 +606,13 @@ export async function discoverAndQueue(opts) {
   return { state, queue, discovered, enqueued, config: cfg, newsIndex };
 }
 
-function reelCmd(args, { stdio = "inherit" } = {}) {
-  return run(process.execPath, [path.join(ROOT, "scripts", "reel.mjs"), ...args], { stdio });
+function reelCmd(args, { stdio = "pipe", tee = true } = {}) {
+  const res = run(process.execPath, [path.join(ROOT, "scripts", "reel.mjs"), ...args], { stdio });
+  if (tee && stdio !== "inherit") {
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+  }
+  return res;
 }
 
 function reelCmdOrThrow(args, opts) {
@@ -606,6 +622,36 @@ function reelCmdOrThrow(args, opts) {
     throw new Error(`reel.mjs ${args.join(" ")} falló${msg ? `\n${msg}` : ""}`);
   }
   return res;
+}
+
+function isTransientIngestError(err) {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return [
+    "sign in to confirm you’re not a bot",
+    "sign in to confirm you're not a bot",
+    "http error 429",
+    "http error 5",
+    "timed out",
+    "timeout",
+    "temporarily unavailable",
+    "connection reset",
+    "connection refused",
+    "network is unreachable",
+    "unable to download webpage",
+    "transport error",
+    "ssl",
+    "eai_again",
+    "enotfound",
+    "econnreset",
+    "etimedout",
+    "etarget",
+    "enobufs",
+    "no matching version found for hyperframes@",
+    "npm error notarget",
+    "econnaborted",
+    "socket hang up",
+    "spawn sync",
+  ].some((p) => msg.includes(p));
 }
 
 function exists(p) { return fs.existsSync(p); }
@@ -796,6 +842,32 @@ export async function processQueue(opts) {
   const newsIndex = buildNewsIndex(newsItems);
   const newsById = new Map(newsIndex.map((n) => [n.id, n]));
 
+  // Recuperar items atascados en "processing" (p. ej. crash/reinicio).
+  const staleMs = 30 * 60 * 1000;
+  const nowMs = Date.now();
+  let recovered = 0;
+  for (const it of queue.items || []) {
+    if (it.status !== "processing") continue;
+    const started = Date.parse(it.startedAt || it.updatedAt || it.detectedAt || "") || 0;
+    if (started && (nowMs - started) < staleMs) continue;
+    const attempts = Number(it.attempts) || 0;
+    if (attempts >= 3) {
+      markQueueItem(queue, it.videoId, { status: "failed", error: it.error || "Stale processing (atascado en processing)", failedAt: nowIso(), reason: "stale-processing" });
+      if (state.videos?.[it.videoId]) state.videos[it.videoId].status = "failed";
+    } else {
+      markQueueItem(queue, it.videoId, { status: "queued", error: it.error || "Reencolado: processing atascado", requeuedAt: nowIso(), reason: "stale-processing-requeue" });
+      if (state.videos?.[it.videoId]) state.videos[it.videoId].status = "queued";
+    }
+    recovered++;
+  }
+  if (recovered && !dryRun) {
+    queueStore.save(queue);
+    stateStore.save(state);
+    log.warn("Items processing atascados recuperados", { recovered });
+  } else if (recovered) {
+    log.warn("Dry-run: se detectaron items processing atascados", { recovered });
+  }
+
   const results = [];
   let processed = 0;
 
@@ -891,9 +963,32 @@ export async function processQueue(opts) {
       const analysisJson = path.join(ROOT, "reels", "work", item.slug, "analysis.json");
       if (!exists(analysisJson)) {
         log.info("Analizando vídeo", { slug: item.slug });
-        reelCmdOrThrow(["analyze", "--slug", item.slug, "--language", "es"]);
+        reelCmdOrThrow(["analyze", "--slug", item.slug, "--language", "auto"]);
       } else {
         log.info("Análisis existente, se reutiliza", { slug: item.slug });
+      }
+
+      // 2a) Si la transcripción quedó en error, clasificar (evita fallar opacamente en select)
+      const transcriptPath = path.join(ROOT, "reels", "work", item.slug, "transcript.json");
+      const transcriptRaw = readJson(transcriptPath, null);
+      if (transcriptRaw && transcriptRaw.error) {
+        const detail = String(transcriptRaw.detail || transcriptRaw.message || transcriptRaw.error || "").trim();
+        const transient = isTransientIngestError(detail) || isTransientIngestError(transcriptRaw.error);
+        if (transient) {
+          // Borrar artefactos de análisis/transcripción para que el reintento rehaga analyze limpio.
+          for (const f of [transcriptPath, analysisJson, path.join(ROOT, "reels", "work", item.slug, "silences.json"), path.join(ROOT, "reels", "work", item.slug, "scenes.json")]) {
+            try { if (exists(f)) fs.rmSync(f, { force: true }); } catch {}
+          }
+          throw new Error(`Transcripción no disponible (error transitorio/infra): ${detail || transcriptRaw.error}`);
+        }
+        cleanupSlugArtifacts(item.slug, log);
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: `Transcripción con error: ${detail || transcriptRaw.error}`, reason: "transcript-error" });
+        if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
+        queueStore.save(queue); stateStore.save(state);
+        log.warn("Vídeo requiere revisión (transcripción con error, carpetas limpiadas)", { slug: item.slug, error: detail || transcriptRaw.error });
+        results.push({ slug: item.slug, status: "needs_review", reason: "transcript-error", error: detail || transcriptRaw.error });
+        processed++;
+        continue;
       }
 
       // 2b) Re-score with transcript
@@ -1053,11 +1148,15 @@ export async function processQueue(opts) {
           throw new Error("No hay vídeo exportado para publicar. Añade --export --approve-video \"APROBAR VIDEO\".");
         }
         for (const s of exported) {
-          const targets = [
-            ["YouTube", ["upload", "--slug", s, "--approve", approveUpload, "--privacy", privacy]],
-            ["Facebook", ["upload-facebook", "--slug", s, "--approve", approveUpload, "--state", facebookState]],
-            ["Instagram", ["upload-instagram", "--slug", s, "--approve", approveUpload]],
-          ];
+          const targetDefs = {
+            youtube: ["YouTube", ["upload", "--slug", s, "--approve", approveUpload, "--privacy", privacy]],
+            facebook: ["Facebook", ["upload-facebook", "--slug", s, "--approve", approveUpload, "--state", facebookState]],
+            instagram: ["Instagram", ["upload-instagram", "--slug", s, "--approve", approveUpload]],
+          };
+          const targets = (cfg.publishTargets || ["youtube"]).map((t) => targetDefs[t]).filter(Boolean);
+          if (!targets.length) {
+            throw new Error(`No hay destinos de publicación válidos en config.publishTargets (valor: ${JSON.stringify(cfg.publishTargets)})`);
+          }
           for (const [name, cmd] of targets) {
             try {
               log.info(`Publicando en ${name}`, { slug: s });
@@ -1098,12 +1197,33 @@ export async function processQueue(opts) {
       processed++;
     } catch (err) {
       const msg = err?.message || String(err);
-      const unavailable = /video unavailable|private video|this video is not available|has been removed|sign in to confirm|confirm you.?re not a bot|members-only|copyright|not available in your country|requested video is unavailable/i.test(msg);
-      if (unavailable) {
-        markQueueItem(queue, item.videoId, { status: "ignored", reason: "video-unavailable", error: msg, failedAt: nowIso() });
-        if (state.videos[item.videoId]) { state.videos[item.videoId].status = "ignored"; state.videos[item.videoId].reason = "video-unavailable"; }
-        log.warn("Vídeo no disponible; se omite y se continúa la cola", { slug: item.slug, videoId: item.videoId, error: msg });
-        results.push({ slug: item.slug, status: "ignored", reason: "video-unavailable" });
+      const botCheck = /sign in to confirm|confirm you.?re not a bot/i.test(msg);
+      const unavailable = /video unavailable|private video|this video is not available|has been removed|members-only|copyright|not available in your country|requested video is unavailable/i.test(msg);
+      const transient = botCheck || isTransientIngestError(err);
+      const attempts = Number(item.attempts) || 0;
+
+      if (transient && !unavailable && attempts < 3) {
+        const backoffMs = Math.min(30 * 60 * 1000, 5 * 60 * 1000 * Math.max(1, attempts));
+        const notBefore = new Date(Date.now() + backoffMs).toISOString();
+        markQueueItem(queue, item.videoId, {
+          status: "queued",
+          error: msg,
+          requeuedAt: nowIso(),
+          notBefore,
+          reason: botCheck ? "youtube-bot-check" : "transient-error",
+        });
+        if (state.videos[item.videoId]) state.videos[item.videoId].status = "queued";
+        log.warn("Error transitorio; se reencola para reintentar", { slug: item.slug, videoId: item.videoId, attempts, botCheck, notBefore, error: msg });
+        results.push({ slug: item.slug, status: "requeued", reason: botCheck ? "youtube-bot-check" : "transient-error", error: msg });
+      } else if (unavailable || (botCheck && attempts >= 3)) {
+        const reason = botCheck ? "youtube-bot-check" : "video-unavailable";
+        markQueueItem(queue, item.videoId, { status: reason === "youtube-bot-check" ? "failed" : "ignored", reason, error: msg, failedAt: nowIso() });
+        if (state.videos[item.videoId]) {
+          state.videos[item.videoId].status = reason === "youtube-bot-check" ? "failed" : "ignored";
+          state.videos[item.videoId].reason = reason;
+        }
+        log.warn("Vídeo no disponible/bloqueado; se omite la cola", { slug: item.slug, videoId: item.videoId, reason, error: msg });
+        results.push({ slug: item.slug, status: reason === "youtube-bot-check" ? "failed" : "ignored", reason, error: msg });
       } else {
         markQueueItem(queue, item.videoId, { status: "failed", error: msg, failedAt: nowIso() });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "failed";

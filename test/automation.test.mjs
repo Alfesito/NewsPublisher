@@ -8,6 +8,7 @@ import { rankNewsForVideo } from "../src/automation/relevance.mjs";
 import { enqueueVideo, nextQueued } from "../src/automation/queue.mjs";
 import { buildPublishMeta, loadConfig, makeVideoSlug } from "../src/automation/pipeline.mjs";
 import { getPublishedAtIso, getPublishedAtPrecision, isWithinLastHours } from "../src/automation/youtube-discovery.mjs";
+import { selectTagsFromPool } from "../scripts/lib/youtube-tags.mjs";
 
 test("normalizeText/tokenize normalizan acentos y separadores", () => {
   assert.equal(normalizeText("Política: Sánchez / Vox"), "politica sanchez vox");
@@ -116,6 +117,22 @@ test("buildPublishMeta usa solo tags observados reales para descripción/hashtag
   assert.equal(meta.tagsSource, "youtube-observed");
 });
 
+test("buildPublishMeta limita hashtags en descripción pero conserva tags completos en metadata", () => {
+  const meta = buildPublishMeta({
+    news: { id: "n1", tema: "Tema principal", contexto: "Contexto editorial.", url: "https://elpanoramax.com/n1", tags: [] },
+    video: { url: "https://www.youtube.com/watch?v=abc", channel: "Canal", title: "Rueda de prensa" },
+    observedTags: ["Sánchez", "Congreso", "Presupuestos", "Debate", "Votación", "Enmienda", "Sesión", "Pleno"],
+  });
+  assert.equal(meta.tags.length, 9); // marca + 8 observados
+  assert.deepEqual(meta.tags.slice(0, 3), ["El Panoramax", "Sánchez", "Congreso"]);
+  const hashtagLine = (meta.description.split("\n").pop() || "");
+  const hashtags = hashtagLine.split(/\s+/).filter(Boolean);
+  assert.ok(hashtags.length <= 6, `demasiados hashtags en descripción: ${hashtags.length}`);
+  assert.equal(hashtags[0], "#ElPanoramax");
+  assert.deepEqual(meta.descriptionHashtags, hashtags);
+});
+
+
 test("getPublishedAtIso prefiere timestamp unix", () => {
   const iso = getPublishedAtIso({ timestamp: 1766145600, upload_date: "20261219" });
   assert.equal(iso, new Date(1766145600 * 1000).toISOString());
@@ -131,6 +148,28 @@ test("isWithinLastHours acepta vídeos recientes y rechaza antiguos", () => {
   assert.deepEqual({ ok: isWithinLastHours("2026-12-18T11:59:59Z", 24, now).ok }, old);
   assert.equal(isWithinLastHours("2026-12-18T12:00:00Z", 24, now).ok, false);
   assert.equal(isWithinLastHours(null, 24, now).ok, false);
+});
+
+test("selectTagsFromPool descarta tags del vídeo fuente si no son relevantes al tema del clip", () => {
+  const pool = [
+    { tag: "David Sánchez", key: "david sanchez", sources: ["source-video"], frequency: 1, maxViews: 1000, metricScore: 5, relevance: 0, viralScore: 6, score: 12 },
+    { tag: "Getafe", key: "getafe", sources: ["source-video"], frequency: 1, maxViews: 1000, metricScore: 5, relevance: 0, viralScore: 5, score: 11 },
+    { tag: "Fiscalía", key: "fiscalia", sources: ["channel-top"], frequency: 2, maxViews: 5000, metricScore: 4, relevance: 6, viralScore: 5, score: 13.5 },
+    { tag: "menores", key: "menores", sources: ["channel-top"], frequency: 1, maxViews: 3000, metricScore: 3, relevance: 3, viralScore: 4, score: 9 },
+  ];
+  const selected = selectTagsFromPool(pool, {
+    limit: 10,
+    context: { topicTitle: "La Fiscalía alerta del riesgo para los menores en redes", clipText: "la fiscalía advierte sobre menores y redes sociales" },
+  });
+  assert.deepEqual(selected, ["Fiscalía", "menores"]);
+});
+
+test("selectTagsFromPool sin contexto mantiene fallback conservador", () => {
+  const pool = [
+    { tag: "Tema Fuente", key: "tema fuente", sources: ["source-video"], frequency: 1, maxViews: 1000, metricScore: 5, relevance: 0.8, viralScore: 6, score: 9.3 },
+  ];
+  const selected = selectTagsFromPool(pool, { limit: 10, context: {} });
+  assert.deepEqual(selected, ["Tema Fuente"]);
 });
 
 test("loadConfig aplica maxAgeHours por defecto", () => {

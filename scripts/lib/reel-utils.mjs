@@ -688,26 +688,118 @@ function titleAnchorScore(candidate, originalTitle) {
   return Math.min(1, ratio * 0.85 + prefixHit);
 }
 
-export function lintPublishTitle(title, { originalTitle = "", topicTitle = "", slug = "" } = {}) {
+function titleMeaningfulTokens(text) {
+  const stop = new Set([
+    "para", "como", "pero", "este", "esta", "esto", "estos", "estas", "cuando",
+    "porque", "sobre", "desde", "entre", "hasta", "donde", "tambien", "también",
+    "solo", "sólo", "tiene", "tienen", "hacer", "dice", "dijo", "ante", "tras",
+    "unos", "unas", "ellos", "ellas", "seria", "sería", "muy", "mas", "más",
+    "menos", "aqui", "aquí", "alla", "allí", "cada", "todo", "toda", "todos",
+    "todas", "otra", "otro", "otros", "otras", "hacia",
+  ]);
+  return tokenizeForTitleMatch(text).filter((token) => !stop.has(token));
+}
+
+function tokenOverlap(left, right) {
+  const a = new Set(titleMeaningfulTokens(left));
+  const b = new Set(titleMeaningfulTokens(right));
+  if (!a.size || !b.size) return 0;
+  return [...a].filter((token) => b.has(token)).length;
+}
+
+function stripMetadataHashtags(text) {
+  return String(text || "").replace(/#[\p{L}\p{N}_-]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function looksEnglishTitle(text) {
+  return /\b(the|and|for|this|that|with|about|hostile|aggressive|totalitarian|dictatorship|joy|play|best|game|goal|remember)\b/
+    .test(normalizeText(text));
+}
+
+function looksTranscriptFragment(text) {
+  const t = normalizeSpaces(text);
+  if (!t) return true;
+  if (/^(y|e|pero|bueno|entonces|así|asi|para nosotros|lo primero|a partir de ahí)\b/i.test(t)) return true;
+  if (/[,:;\-]$/.test(t)) return true;
+  return /\b(de|del|la|el|los|las|y|a|en|que|con|por|para|su|sus|un|una)\s*$/i.test(t);
+}
+
+export function scorePublishTitle(title, {
+  originalTitle = "",
+  topicTitle = "",
+  clipText = "",
+  description = "",
+  slug = "",
+} = {}) {
   const t = normalizeSpaces(title);
+  if (!t) return { ok: false, score: 0, warnings: ["vacío"], critical: ["vacío"] };
+
   const warnings = [];
-  if (!t) { warnings.push("vacío"); return { ok: false, warnings, score: 0 }; }
+  const critical = [];
+  const source = [originalTitle, topicTitle, clipText].filter(Boolean).join(" ");
+  const sourceOverlap = tokenOverlap(t, source);
+  // Los hashtags de metadata no son evidencia editorial de coherencia.
+  const descriptionOverlap = description ? tokenOverlap(t, stripMetadataHashtags(description)) : null;
+  const meaningful = titleMeaningfulTokens(t);
+
   if (t.length < 20) warnings.push("demasiado-corto");
   if (t.length > 100) warnings.push("demasiado-largo");
   if (t.length > 72) warnings.push("largo-para-preview");
-  if (/[,:;\-|]$/.test(t)) warnings.push("terminación-rota");
-  if (/\b(de|del|la|el|los|las|y|a|en|que|con|por|para|su|sus|un|una)\s*$/i.test(t)) warnings.push("terminación-incompleta");
+  if (/[,:;\-|]$/.test(t)) { warnings.push("terminación-rota"); critical.push("terminación-rota"); }
+  if (/\b(de|del|la|el|los|las|y|a|en|que|con|por|para|su|sus|un|una)\s*$/i.test(t)) {
+    warnings.push("terminación-incompleta");
+    critical.push("terminación-incompleta");
+  }
   if (hasUnbalancedQuotes(t)) warnings.push("comillas-desbalanceadas");
   const letters = (t.match(/\p{L}/gu) || []);
   const upper = letters.filter((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase()).length;
   if (letters.length >= 12 && upper / letters.length > 0.72) warnings.push("exceso-mayúsculas");
-  if (isGenericPublishTitle(t, { topicTitle, slug })) warnings.push("genérico");
-  if (originalTitle) {
-    const anchor = titleAnchorScore(t, originalTitle);
-    if (anchor < 0.2) warnings.push("poco-anclado-al-original");
+  if (isGenericPublishTitle(t, { topicTitle, slug })) { warnings.push("genérico"); critical.push("genérico"); }
+  if (looksEnglishTitle(t)) { warnings.push("idioma-no-español"); critical.push("idioma-no-español"); }
+  if (looksTranscriptFragment(t)) { warnings.push("fragmento-de-transcripción"); critical.push("fragmento-de-transcripción"); }
+  if (meaningful.length < 3) { warnings.push("poca-especificidad"); critical.push("poca-especificidad"); }
+  if (source && sourceOverlap === 0) { warnings.push("sin-solapamiento-con-fuente"); critical.push("sin-solapamiento-con-fuente"); }
+  if (description && descriptionOverlap === 0) {
+    warnings.push("incongruente-con-descripcion");
+    critical.push("incongruente-con-descripcion");
   }
-  const score = Math.max(0, 10 - warnings.length * 1.5 + (t.length >= 35 && t.length <= 72 ? 1 : 0));
-  return { ok: !warnings.some((w) => ["vacío", "terminación-rota", "terminación-incompleta", "genérico"].includes(w)), warnings, score };
+  if (/\b(increíble|increible|brutal|bomba|impactante|no te lo vas a creer)\b/i.test(t)) {
+    warnings.push("clickbait");
+    critical.push("clickbait");
+  }
+  if (originalTitle && titleAnchorScore(t, originalTitle) < 0.15 && tokenOverlap(t, clipText) < 2) {
+    warnings.push("poco-anclado-a-la-fuente");
+    critical.push("poco-anclado-a-la-fuente");
+  }
+
+  let score = 10;
+  if (t.length < 20 || t.length > 100) score -= 1;
+  if (t.length > 72) score -= 0.5;
+  if (meaningful.length < 3) score -= 2;
+  else if (meaningful.length < 5) score -= 0.5;
+  if (source && sourceOverlap === 0) score -= 3;
+  else if (source && sourceOverlap === 1) score -= 1.5;
+  if (description && descriptionOverlap === 0) score -= 3;
+  if (isGenericPublishTitle(t, { topicTitle, slug })) score -= 2;
+  if (looksEnglishTitle(t)) score -= 3;
+  if (looksTranscriptFragment(t)) score -= 1.5;
+  if (critical.length) score -= Math.min(3, critical.length * 0.5);
+  if (t.length >= 35 && t.length <= 72) score += 0.5;
+  score = Math.max(0, Math.min(10, Math.round(score * 10) / 10));
+
+  return {
+    ok: score >= 8 && critical.length === 0,
+    score,
+    warnings,
+    critical: [...new Set(critical)],
+    sourceOverlap,
+    descriptionOverlap,
+    meaningfulTokenCount: meaningful.length,
+  };
+}
+
+export function lintPublishTitle(title, options = {}) {
+  return scorePublishTitle(title, options);
 }
 
 function clipIsSpecificForPart(clipText, originalTitle) {
@@ -789,51 +881,33 @@ export function derivePublishTitle({ edl = null, transcriptWords = [], originalT
         source = "original-video-title";
       }
     } else {
-      // Caso normal: el original es la base factual, pero nunca se publica
-      // literalmente. El fallback construye un titular distinto con el ángulo
-      // que aparece en el clip.
-      const tooLong = original.length > 95;
+      // Caso normal: el original es el ancla factual. La IA puede reescribirlo
+      // con el clip, pero el fallback local nunca usa una frase arbitraria del
+      // audio como titular.
       const genericOriginal = isGenericPublishTitle(original, { topicTitle: topic, slug }) || titleSpecificityScore(original) < 3.5;
-      if (tooLong) {
-        title = trimToTitleLimit(original, 92);
+
+      if (genericOriginal && extractive) {
+        // Original genérico: usar extractivo factual del clip.
+        title = extractive;
+        source = "clip-transcript";
+      } else {
+        title = original;
         source = "original-video-title";
-      }
-      if (extractive && normalizeText(extractive) !== normalizeText(original)) {
-        const angle = clipAngleFromText(clipText, { max: genericOriginal ? 58 : 46 }) || extractive;
-        const base = trimToTitleLimit(original, genericOriginal ? 48 : 54);
-        const extractiveTitle = sanitizePublishTitle(extractive, 100);
-        // Cuando la transcripción ya produce un titular factual anclado al
-        // original, es preferible evitar una construcción mecánica redundante.
-        if (extractiveTitle && titleAnchorScore(extractiveTitle, original) >= 0.2) {
-          title = extractiveTitle;
-          source = "original-video-title+clip";
-        } else {
-          const combined = sanitizePublishTitle(`${base}: ${angle}`, 100);
-          if (combined && normalizeText(combined) !== normalizeText(original) && titleAnchorScore(combined, original) >= 0.2) {
-            title = combined;
-            source = "original-video-title+clip";
-          }
-        }
-      }
-      // Si el original es bueno (caso mayoritario), se queda intacto.
-      if (!originalLint.ok && originalLint.warnings.includes("poco-anclado-al-original")) {
-        // no debería ocurrir (es el propio original), ignorar
       }
     }
   } else if (extractive) {
     // Sin original: usar extractivo del clip (factual).
     title = extractive;
     source = "clip-transcript";
-  } else if (topic) {
-    title = topic;
-    source = "news-topic";
   } else {
-    title = sanitizePublishTitle(String(slug || "").replace(/[-_]+/g, " "), 100) || "Reel";
-    source = "slug";
+    // Sin fuente factual no se inventa un título a partir del tema o del slug.
+    // La puerta de calidad marcará el trabajo para revisión.
+    title = "";
+    source = "needs-review";
   }
 
-  // Garantía final: título limpio y no vacío.
-  title = sanitizePublishTitle(title, 100) || cleanOriginalTitle(original, 100) || sanitizePublishTitle(topic, 100) || "Reel";
+  // Garantía final: título limpio; nunca usar slug/tema como título de reserva.
+  title = sanitizePublishTitle(title, 100) || cleanOriginalTitle(original, 100) || "";
   const lint = lintPublishTitle(title, { originalTitle: original, topicTitle: topic, slug });
 
   return {
@@ -856,9 +930,12 @@ export function suggestSpeakerFromMetadata(metadata) {
   return { speaker: "Interlocutor desconocido", confidence: "baja" };
 }
 
-export function buildEdl({ source, candidates, subtitles = null }) {
+export function buildEdl({ source, candidates, subtitles = null, cover = null }) {
   const selected = candidates.filter((c) => c.selected);
-  const total = round2(selected.reduce((a, c) => a + clipDuration(c), 0));
+  const clipsTotal = round2(selected.reduce((a, c) => a + clipDuration(c), 0));
+  const normalizedCover = cover ? normalizeCover(cover) : null;
+  const coverDur = normalizedCover?.enabled ? (Number(normalizedCover.durationSeconds) || 0) : 0;
+  const total = round2(clipsTotal + coverDur);
   const edl = {
     version: 1,
     source,
@@ -866,6 +943,7 @@ export function buildEdl({ source, candidates, subtitles = null }) {
     createdAt: nowIso(),
     approved: false,
     approvalPhraseRequired: "APROBAR VIDEO",
+    ...(normalizedCover ? { cover: normalizedCover } : {}),
     clips: candidates.map((c) => ({
       id: c.id,
       ...(Array.isArray(c.ranges) && c.ranges.length ? { ranges: c.ranges } : { start: c.start, end: c.end }),
@@ -885,7 +963,9 @@ export function buildEdl({ source, candidates, subtitles = null }) {
     summary: {
       candidateCount: candidates.length,
       selectedCount: selected.length,
-      selectedDuration: total,
+      selectedDuration: clipsTotal,
+      selectedDurationWithCover: total,
+      coverDuration: round2(coverDur),
       preferredDuration: TARGET.preferredDuration,
       maxDuration: TARGET.maxDuration,
       overPreferred: total > (TARGET.preferredDuration || 60),
@@ -924,7 +1004,16 @@ export function validateEdl(edl, opts = {}) {
     // El titular en pantalla es opcional: si no hay frase corta fiable, se omite.
     if (clip.selected) total += clipDur;
   }
-  total = round2(total);
+  const cover = normalizeCover(edl.cover);
+  const coverDur = (cover?.enabled ? (Number(cover.durationSeconds) || 0) : 0);
+  if (cover?.enabled) {
+    if (!(cover.durationSeconds > 0) || cover.durationSeconds > 5) errors.push("cover.durationSeconds debe estar entre 0.033 y 5.");
+    if (cover.mode && !["auto-frame", "manual-image"].includes(cover.mode)) errors.push(`cover.mode no soportado: ${cover.mode}`);
+    if (cover.image && typeof cover.image !== "string") errors.push("cover.image debe ser una ruta string.");
+    // headline es opcional (fallback visual solo marca+frame), pero si existe debe ser corto/factual-formatted.
+    if (cover.headline && String(cover.headline).length > 140) errors.push("cover.headline demasiado largo (máx. 140).");
+  }
+  total = round2(total + coverDur);
   if (total > hardMax + hardTolerance) errors.push(`Duración seleccionada ${total}s supera el máximo ${hardMax}s (margen ${hardTolerance}s).`);
   if (total <= 0) errors.push("La duración seleccionada es 0.");
   // Sobre objetivo preferente no es error (margen flexible); se reporta como warning aparte.
@@ -952,11 +1041,13 @@ export function durationWarnings(edl, opts = {}) {
   const hardMax = Number(opts.maxDuration ?? TARGET.maxDuration ?? 120);
   const hardTolerance = Number(opts.hardTolerance ?? TARGET.hardTolerance ?? 0);
   const selected = (edl?.clips || []).filter((c) => c.selected);
-  const total = round2(selected.reduce((a, c) => a + clipDuration(c), 0));
+  const clipTotal = round2(selected.reduce((a, c) => a + clipDuration(c), 0));
+  const coverDur = coverDurationSeconds(edl);
+  const total = round2(clipTotal + coverDur);
   const warnings = [];
   if (total > hardMax + hardTolerance) warnings.push(`Duración ${total}s supera el máximo ${hardMax}s (margen ${hardTolerance}s).`);
   else if (total > preferred) warnings.push(`Duración ${total}s supera el objetivo preferente de ${preferred}s (se permite hasta ${hardMax}s si hay contenido importante).`);
-  return { total, preferred, hardMax, warnings };
+  return { total, clipTotal, coverDuration: coverDur, preferred, hardMax, warnings };
 }
 
 export function escapeHtml(s) {
@@ -968,15 +1059,50 @@ export function escapeHtml(s) {
     .replaceAll("'", "&#39;");
 }
 
-export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips, captions = null }) {
+export function normalizeCover(raw, { defaultHeadline = "" } = {}) {
+  if (!raw || typeof raw !== "object") return null;
+  const enabled = raw.enabled !== false;
+  const durationSecondsRaw = Number(raw.durationSeconds);
+  // 1 fotograma a 30fps por defecto (~0.033s); permitir 0.033-5s
+  const durationSeconds = Number.isFinite(durationSecondsRaw)
+    ? clamp(round2(durationSecondsRaw), 0.033, 5)
+    : 0.033;
+  const headline = sanitizePublishTitle(String(raw.headline || defaultHeadline || ""), 110) || "";
+  const mode = raw.mode === "manual-image" ? "manual-image" : "auto-frame";
+  const image = typeof raw.image === "string" && raw.image.trim() ? raw.image.trim() : "assets/cover.jpg";
+  const sourceFrameAt = Number.isFinite(Number(raw.sourceFrameAt)) ? Math.max(0, round2(Number(raw.sourceFrameAt))) : null;
+  return {
+    enabled,
+    durationSeconds,
+    mode,
+    image,
+    ...(sourceFrameAt !== null ? { sourceFrameAt } : {}),
+    headline,
+    showBrand: raw.showBrand !== false,
+    style: raw.style || "dark-gradient",
+    needsReview: Boolean(raw.needsReview),
+  };
+}
+
+export function coverDurationSeconds(edlOrCover) {
+  const cover = edlOrCover && edlOrCover.cover && typeof edlOrCover.cover === "object" && !("enabled" in edlOrCover)
+    ? normalizeCover(edlOrCover.cover)
+    : normalizeCover(edlOrCover?.cover || edlOrCover);
+  if (!cover || !cover.enabled) return 0;
+  return Number(cover.durationSeconds) || 0;
+}
+
+export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips, captions = null, cover = null }) {
   const captionConfig = captions ? normalizeCaptions(captions) : null;
   // Regla editorial: sin rótulo de título de noticia; siempre subtítulos en español.
   const captionMode = captionConfig?.enabled ? "captions-only" : "none";
   const headlineSeconds = captionConfig?.headlineSeconds ?? 3;
+  const coverConfig = normalizeCover(cover);
+  const coverDur = (coverConfig?.enabled ? (Number(coverConfig.durationSeconds) || 0) : 0);
 
   // Expand ranges
   const segments = [];
-  let cursor = 0;
+  let cursor = round2(coverDur);
   let segIndex = 0;
   for (const clip of selectedClips) {
     const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
@@ -1126,6 +1252,24 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
     captionClips = blocks.join("\n");
   }
 
+  let coverHtml = "";
+  if (coverConfig?.enabled && coverDur > 0) {
+    const coverImage = escapeHtml(coverConfig.image || "assets/cover.jpg");
+    const coverHeadline = escapeHtml(String(coverConfig.headline || "").trim());
+    const coverHeadlineBlock = coverHeadline
+      ? `        <div class="cover-bottom">
+          <p class="cover-headline">${coverHeadline}</p>
+        </div>`
+      : "";
+    coverHtml = `      <div id="cover" class="clip" data-start="0" data-duration="${coverDur}" data-track-index="5" data-track-kind="graphics" style="position:absolute;inset:0;z-index:50;overflow:hidden;background:#000;">
+        <img src="${coverImage}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 28%;filter:contrast(1.06) saturate(1.03) brightness(0.92);" />
+        <div class="cover-gradient-top"></div>
+        <div class="cover-gradient-bottom"></div>
+        <div class="cover-vignette"></div>
+${coverHeadlineBlock}
+      </div>`;
+  }
+
   return `<!doctype html>
 <html
   lang="es"
@@ -1142,8 +1286,13 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
       #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: "Inter", "Arial Black", "Helvetica Neue", Arial, sans-serif; }
       .brand {
         position: absolute; left: 64px; top: 210px; z-index: 100;
-        background: #d71920; color: #fff; padding: 10px 16px;
-        font-size: 28px; font-weight: 800; letter-spacing: 0.04em;
+        width: 360px; height: auto; display: block;
+        padding: 12px 16px 11px;
+        background: rgba(255,255,255,0.94);
+        border-radius: 2px;
+        box-sizing: content-box;
+        object-fit: contain; object-position: left top;
+        filter: drop-shadow(0 2px 6px rgba(0,0,0,0.28));
       }
       .source {
         position: absolute; left: 48px; top: 118px; z-index: 100;
@@ -1194,6 +1343,23 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
         0% { transform: scale(1.045); }
         100% { transform: scale(1.0); }
       }
+      .cover-gradient-top { position:absolute; left:0; right:0; top:0; height:420px; background: linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.0) 100%); z-index:2; }
+      .cover-gradient-bottom { position:absolute; left:0; right:0; bottom:0; height:980px; background: linear-gradient(180deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.45) 28%, rgba(0,0,0,0.88) 100%); z-index:2; }
+      .cover-vignette { position:absolute; inset:0; background: radial-gradient(ellipse at center, rgba(0,0,0,0.0) 35%, rgba(0,0,0,0.35) 100%); z-index:2; }
+      .cover-bottom { position:absolute; left:64px; right:140px; bottom:360px; z-index:3; display:flex; flex-direction:column; gap:18px; }
+      .cover-kicker {
+        align-self:flex-start;
+        background:#ffe24a; color:#111;
+        padding:10px 14px; font-size:24px; font-weight:900; letter-spacing:0.04em;
+        box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+      }
+      .cover-headline {
+        color:#fff;
+        font-size:72px; line-height:1.02; font-weight:900; letter-spacing:-0.02em;
+        text-wrap: balance;
+        text-shadow: 0 4px 22px rgba(0,0,0,0.7), 0 1px 2px rgba(0,0,0,0.9);
+        max-width: 100%;
+      }
       .safe-note { position:absolute; inset:0; pointer-events:none; }
     </style>
   </head>
@@ -1202,7 +1368,8 @@ export function buildCompositionHtml({ projectName, sourceRelPath, selectedClips
 ${videoClips}
 ${sceneHosts}
 ${captionClips}
-      <div id="brand-label" class="brand clip" data-start="0" data-duration="${total}" data-track-index="2" data-track-kind="graphics" data-var-text="brand">EL PANORAMAX</div>
+${coverHtml}
+      <img id="brand-label" class="brand clip" data-start="0" data-duration="${total}" data-track-index="2" data-track-kind="graphics" src="assets/el-panoramax-logo.png" alt="El Panoramax" />
     </div>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
     <script>
@@ -1450,8 +1617,11 @@ export function clipDuration(clip) {
   return round2(ranges.reduce((a, r) => a + Math.max(0, (Number(r.end) || 0) - (Number(r.start) || 0)), 0));
 }
 
-export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = null, silences = [] }) {
-  const total = round2(selectedClips.reduce((a, c) => a + clipDuration(c), 0));
+export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = null, silences = [], cover = null }) {
+  const clipsTotal = round2(selectedClips.reduce((a, c) => a + clipDuration(c), 0));
+  const coverNorm = normalizeCover(cover);
+  const coverDur = (coverNorm?.enabled ? (Number(coverNorm.durationSeconds) || 0) : 0);
+  const total = round2(clipsTotal + coverDur);
   const preferred = Number(TARGET.preferredDuration || 60);
   const hardMax = Number(TARGET.maxDuration || 120);
   const lines = [
@@ -1459,10 +1629,11 @@ export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = n
     "",
     `Fuente: ${source}`,
     `Duración seleccionada: ${total}s (objetivo ${preferred}s, máximo ${hardMax}s)`,
-    "",
-    "## Clips seleccionados",
-    "",
   ];
+  if (coverDur > 0) {
+    lines.push(`Portada (primer fotograma): sí (${coverDur}s, modo ${coverNorm.mode}, headline: ${coverNorm.headline ? `"${coverNorm.headline}"` : "(sin texto)"})`);
+  }
+  lines.push("", "## Clips seleccionados", "");
   for (const clip of selectedClips) {
     const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
     const rangeStr = ranges.map((r) => `${secondsToClock(r.start)}-${secondsToClock(r.end)}`).join(", ");
@@ -1496,6 +1667,7 @@ export function buildReviewMarkdown({ slug, source, selectedClips, subtitles = n
   }
   lines.push("", "## Checklist antes de aprobar", "");
   lines.push("- [ ] ¿El primer segundo engancha? (inicio con frase fuerte/conflicto o gancho claro)");
+  lines.push("- [ ] ¿La portada (primer fotograma) tiene imagen nítida y gancho fiel? (sin inventar texto)");
   lines.push("- [ ] ¿Headline <= 12 palabras? (revisar cada clip)");
   lines.push("- [ ] ¿Hay silencios largos? (considerar recortes en EDL si aplica)");
   lines.push("- [ ] Los títulos son fieles a las declaraciones.");

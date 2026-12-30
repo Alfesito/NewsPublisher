@@ -39,6 +39,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 - Solo entran vídeos con duración menor de 5 minutos (`maxDurationSeconds` en config, por defecto 300s). Si la duración es desconocida, se omiten.
 - Si detecta varios vídeos candidatos, los encola y procesa en FIFO.
 - Si un vídeo coincide con una noticia, el **título de publicación parte del título original del vídeo** (lo que se está presentando) y se adapta con inteligencia/fidelidad al clip/edición; el `tema` se usa como contexto, no como título. La descripción usa `contexto` de la noticia y, si existe, el enlace de análisis (sin fuente original ni canal).
+- Ingesta YouTube (yt-dlp): si aparece `Sign in to confirm you're not a bot`, refrescar cookies del navegador en `secrets/youtube/cookies.txt` (o `YTDLP_COOKIES`). La automatización reencola errores transitorios de ingesta (backoff) y recupera ítems atascados en `processing`.
 - Por defecto prepara hasta `compose`/revisión. Puede exportar/publicar en foreground solo con aprobaciones explícitas (`--export --approve-video "APROBAR VIDEO" --publish --approve-upload "APROBAR UPLOAD"`); nunca en background.
 
 ## Comandos principales
@@ -74,8 +75,9 @@ node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPL
 - Los textos en pantalla deben ser fieles, breves y legibles en móvil.
 - Ritmo y micro-cortes: revisar `silences.json` (si existe) y las pausas largas donde el interlocutor solo piensa. Se pueden hacer micro-cortes (editar `ranges` en la EDL) para eliminar silencios incómodos y mejorar fluidez, sin cortar a mitad de frase ni cambiar el sentido.
 - Formato de textos:
-  - **Sin rótulo de título de noticia** (no mostrar headline/titular en pantalla).
-  - **Subtítulos siempre activos en español** con lo que se dice en el vídeo (generados desde la transcripción). Mantener solo la marca `EL PANORAMAX` + subtítulos.
+  - **Portada (primer fotograma):** el vídeo empieza con una portada de 1 fotograma (~0.033s) generada desde un frame real del propio vídeo (1080x1920, calidad alta) + marca `EL PANORAMAX` + **gancho factual** (derivado del headline/EDL, sin inventar). La imagen se guarda como archivo real en `reels/work/<slug>/cover.jpg` y se copia a `hyperframes/assets/cover.jpg`.
+  - **Sin rótulo de título de noticia durante el vídeo** (no mostrar headline/titular en pantalla durante los clips). El gancho textual solo se permite en la portada.
+  - **Subtítulos siempre activos en español** con lo que se dice en el vídeo (generados desde la transcripción). Mantener marca `EL PANORAMAX` + subtítulos.
   - Estilo por defecto (código): **reveal palabra por palabra**, centrado, tipografía grande/alto contraste (viral legible), micro-zoom sutil del plano y cero aire muerto (tighten automático).
   - **Vídeo no español**: el pipeline detecta el idioma y traduce automáticamente los subtítulos al español (conservando `sourceText` original). Revisar fidelidad antes de exportar; si la traducción automática falla, la composición/exportación se bloquea hasta que queden en español.
   - No inventar texto. Si no hay transcripción/texto fiable, no forzar subtítulos inventados; marcar revisión manual.

@@ -4,13 +4,14 @@ import {
   buildCandidates,
   buildCompositionHtml,
   derivePublishTitle,
+  lintPublishTitle,
   normalizeTranscript,
   parseArgs,
   slugify,
   transcriptToSegments,
 } from "../scripts/lib/reel-utils.mjs";
 
-test("derivePublishTitle reescribe el original en el fallback", () => {
+test("derivePublishTitle prioriza el original frente a un extracto de audio", () => {
   const result = derivePublishTitle({
     originalTitle: "Gobierno anuncia medidas sobre vivienda",
     edl: {
@@ -18,8 +19,56 @@ test("derivePublishTitle reescribe el original en el fallback", () => {
     },
     transcriptWords: [],
   });
-  assert.notEqual(result.title.toLowerCase(), "gobierno anuncia medidas sobre vivienda");
+  assert.equal(result.title, "Gobierno anuncia medidas sobre vivienda");
   assert.match(result.title, /vivienda/i);
+});
+
+test("derivePublishTitle no sustituye un original específico por la primera frase del clip", () => {
+  const result = derivePublishTitle({
+    originalTitle: "El Gobierno anuncia nuevas ayudas para acceder a la vivienda",
+    edl: {
+      clips: [{
+        selected: true,
+        start: 0,
+        end: 8,
+        quote: "Bueno, antes de nada quiero agradecer a todos los que han venido hoy.",
+      }],
+    },
+    transcriptWords: [],
+  });
+  assert.equal(result.title, "El Gobierno anuncia nuevas ayudas para acceder a la vivienda");
+  assert.notEqual(result.source, "clip-transcript");
+});
+
+test("lintPublishTitle acepta un titular periodístico coherente de 8/10 o más", () => {
+  const result = lintPublishTitle("La Puerta del Sol se prepara para Nochevieja", {
+    originalTitle: "Todo listo en la Puerta del Sol de Madrid para despedir el año",
+    clipText: "La Puerta del Sol se prepara para Nochevieja con un dispositivo policial.",
+    description: "La Puerta del Sol de Madrid se prepara para despedir el año.",
+  });
+  assert.equal(result.ok, true);
+  assert.ok(result.score >= 8);
+});
+
+test("lintPublishTitle bloquea fragmentos literales de la transcripción", () => {
+  const result = lintPublishTitle("Para nosotros, los cubanos que recibimos fuera de Cuba y eso, bueno", {
+    originalTitle: 'Cubano residente en Madrid: "La dictadura cubana mantiene al pueblo secuestrado"',
+    clipText: "Para nosotros, los cubanos que recibimos fuera de Cuba y eso, bueno.",
+    description: "La borrasca Diane deja incidencias en el norte peninsular.",
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.critical.includes("fragmento-de-transcripción"));
+  assert.ok(result.critical.includes("incongruente-con-descripcion"));
+});
+
+test("lintPublishTitle bloquea títulos en inglés", () => {
+  const result = lintPublishTitle("What do you remember about this goal?", {
+    originalTitle: "Arda Güler sobre su golazo al Elche",
+    clipText: "What do you remember about this goal?",
+    description: "Arda Güler recuerda su gol ante el Elche.",
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.critical.includes("idioma-no-español"));
 });
 
 test("slugify normaliza texto", () => {

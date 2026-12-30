@@ -15,6 +15,7 @@ import {
   captionsForClip,
   clipDuration,
   cleanOriginalTitle,
+  coverDurationSeconds,
   derivePublishTitle,
   detectLanguageFromText,
   durationWarnings,
@@ -23,6 +24,7 @@ import {
   isGenericPublishTitle,
   lintPublishTitle,
   normalizeCaptions,
+  normalizeCover,
   normalizeTranscript,
   nowIso,
   parseArgs,
@@ -66,10 +68,12 @@ import {
   filterToObservedTags,
   tagKey,
 } from "./lib/youtube-tags.mjs";
+import { buildHashtags, selectHashtagsForDescription, replaceTrailingHashtagBlock } from "./lib/tags.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const REELS = path.join(ROOT, "reels");
+const BRAND_LOGO_SOURCE = path.join(ROOT, "assets", "el-panoramax-logo.png");
 
 function usage() {
   console.log(`Uso:
@@ -80,7 +84,7 @@ function usage() {
   node scripts/reel.mjs captions --slug <slug> [--from auto|en|...] [--mode captions-only] [--headline-seconds 3] [--force]
   node scripts/reel.mjs select --slug <slug> [--force] [--tighten] [--no-tighten]
   node scripts/reel.mjs tighten --slug <slug> [--min-gap 0.30] [--min-silence 0.45] [--pad 0.08] [--all] [--dry-run] [--force]
-  node scripts/reel.mjs compose --slug <slug> [--force] [--no-tighten]
+  node scripts/reel.mjs compose --slug <slug> [--force] [--no-tighten] [--no-cover] [--cover-duration 0.033|1|2] [--cover-frame-at <s>] [--cover-image <ruta>] [--cover-headline "texto factual"]
   node scripts/reel.mjs split --slug <slug> [--min-seconds 30] [--max-seconds 120] [--scene-threshold 0.30] [--force] [--compose] [--export --approve "APROBAR VIDEO"]
   node scripts/reel.mjs merge --slug <slug> [--parts slug-a,slug-b,...] [--out nombre] [--force]
   node scripts/reel.mjs preview --slug <slug>
@@ -109,6 +113,7 @@ function run(cmd, args, opts = {}) {
     encoding: "utf8",
     stdio: opts.stdio || "pipe",
     env: { ...process.env, ...(opts.env || {}) },
+    maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
   });
   if (res.error) throw res.error;
   return res;
@@ -147,24 +152,63 @@ function which(bin) {
   return res.status === 0 ? res.stdout.trim() : null;
 }
 
+function hyperframesNpxSpec() {
+  const env = String(process.env.HYPERFRAMES_NPX_SPEC || "").trim();
+  return env || "hyperframes@latest";
+}
+
 function hasHyperframesCli() {
   const local = path.join(ROOT, ".agents/skills/hyperframes/scripts/plugin-cli.mjs");
   if (exists(local)) return { type: "local", cmd: process.execPath, baseArgs: [local] };
   const npx = which("npx");
-  if (npx) return { type: "npx", cmd: npx, baseArgs: ["--yes", "hyperframes"] };
+  if (npx) return { type: "npx", cmd: npx, baseArgs: ["--yes", hyperframesNpxSpec()] };
   return null;
+}
+
+function isHyperframesResolutionError(res) {
+  const text = `${res?.stderr || ""}\n${res?.stdout || ""}\n${res?.error?.message || ""}`;
+  return /ETARGET|ENOTARGET|EAI_AGAIN|no matching version found for hyperframes@|No matching version found for hyperframes@/i.test(text);
+}
+
+function hyperframesFallbacks(primary) {
+  const out = [];
+  const seen = new Set();
+  const add = (entry) => {
+    if (!entry?.cmd) return;
+    const k = JSON.stringify([entry.cmd, ...(entry.baseArgs || [])]);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(entry);
+  };
+  const bin = which("hyperframes");
+  if (bin) add({ type: "bin", cmd: bin, baseArgs: [] });
+  const npx = which("npx");
+  if (npx) add({ type: "npx", cmd: npx, baseArgs: ["--yes", hyperframesNpxSpec()] });
+  const primaryKey = JSON.stringify([primary?.cmd, ...(primary?.baseArgs || [])]);
+  return out.filter((e) => JSON.stringify([e.cmd, ...(e.baseArgs || [])]) !== primaryKey);
 }
 
 function hyperframes(args, opts = {}) {
   const cli = hasHyperframesCli();
   if (!cli) throw new Error("No se encontró HyperFrames. Instala/usa el CLI local en .agents/skills/hyperframes.");
-  return run(cli.cmd, [...cli.baseArgs, ...args], opts);
+  const res = run(cli.cmd, [...cli.baseArgs, ...args], opts);
+  if (res.status === 0 || !isHyperframesResolutionError(res) || cli.type !== "local") return res;
+  const detail = ((res.stderr || "") + "\n" + (res.stdout || "")).trim();
+  for (const fb of hyperframesFallbacks(cli)) {
+    console.warn(`[hyperframes] CLI local falló por resolución npm/registry; reintentando con fallback ${fb.type} (${fb.cmd})...`);
+    const r = run(fb.cmd, [...fb.baseArgs, ...args], opts);
+    if (r.status === 0) return r;
+    if (!isHyperframesResolutionError(r)) return r;
+  }
+  // conservar salida original para diagnóstico
+  if (detail && !res.stderr) res.stderr = detail;
+  return res;
 }
 
 function hyperframesOrThrow(args, opts = {}) {
   const res = hyperframes(args, opts);
   if (res.status !== 0) {
-    const msg = (res.stderr || res.stdout || "").trim();
+    const msg = (res.stderr || res.stdout || res.error?.message || "").trim();
     throw new Error(`Falló HyperFrames: ${args.join(" ")}\n${msg}`);
   }
   return res;
@@ -244,8 +288,12 @@ function doctor() {
 
   const ytClientSecret = path.join(ROOT, "secrets/youtube/client_secret.json");
   const ytToken = path.join(ROOT, "secrets/youtube/token.json");
+  const ytCookiesEnv = process.env.YTDLP_COOKIES ? String(process.env.YTDLP_COOKIES) : "";
+  const ytCookiesDefault = path.join(ROOT, "secrets/youtube/cookies.txt");
+  const ytCookiesPath = ytCookiesEnv || (exists(ytCookiesDefault) ? ytCookiesDefault : "");
   console.log(`- youtube client_secret: ${exists(ytClientSecret) ? "ok" : "NO (secrets/youtube/client_secret.json)"}`);
   console.log(`- youtube token: ${exists(ytToken) ? "ok (autorizado)" : "pendiente (se generará en el primer upload)"}`);
+  console.log(`- yt-dlp cookies: ${ytCookiesPath ? `ok (${ytCookiesPath})` : "NO (opcional, pero recomendado: evita bloqueos anti-bot de YouTube; usa secrets/youtube/cookies.txt o YTDLP_COOKIES)"}`);
 
   const fbConfig = path.join(ROOT, "secrets/facebook/page.json");
   if (exists(fbConfig)) {
@@ -271,6 +319,7 @@ function doctor() {
 
   console.log("\nNotas:");
   console.log("- yt-dlp es necesario solo para ingesta por URL de YouTube.");
+  console.log("- Si YouTube bloquea yt-dlp con \"Sign in to confirm you're not a bot\", exporta cookies frescas del navegador a secrets/youtube/cookies.txt (o define YTDLP_COOKIES).");
   console.log("- La transcripción usa `npx hyperframes transcribe --model medium --language es` por defecto (o `--model ...`); el primer uso puede descargar whisper-cpp/modelo.");
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
   console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
@@ -337,27 +386,72 @@ function cmdIngest(args) {
     sourceType = "youtube";
     const ytdlp = which("yt-dlp");
     if (!ytdlp) throw new Error("yt-dlp no está instalado. Instálalo para usar ingesta por URL (ej. brew install yt-dlp).");
+    // Recuperar el título original antes de descargar los streams. El título
+    // es la base editorial del único título de publicación; no debe depender
+    // de que la automatización ya lo haya guardado en news-context.json.
+    const ytdlpCommon = ["--no-playlist", "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3", "--socket-timeout", "30"];
+    const runYtDlpOrThrow = (args, label) => {
+      try {
+        return runOrThrowTee(ytdlp, [...ytdlpCookiesArgs(), ...ytdlpCommon, ...args]);
+      } catch (err) {
+        const msg = String(err?.message || err || "");
+        if (/sign in to confirm|confirm you.?re not a bot/i.test(msg)) {
+          throw new Error(
+            `${msg}\n\nCausa probable: YouTube pidió verificación anti-bot. Configura cookies frescas en secrets/youtube/cookies.txt o exporta YTDLP_COOKIES=/ruta/cookies.txt y reintenta.${label ? ` (${label})` : ""}`,
+          );
+        }
+        throw err;
+      }
+    };
+
+    let youtubeInfo = null;
+    const infoRes = run(ytdlp, [
+      ...ytdlpCookiesArgs(),
+      ...ytdlpCommon,
+      "--dump-single-json",
+      "--skip-download",
+      url,
+    ]);
+    if (infoRes.status === 0) {
+      try {
+        const parsed = JSON.parse(String(infoRes.stdout || ""));
+        youtubeInfo = {
+          title: String(parsed.title || "").trim(),
+          description: String(parsed.description || "").trim(),
+          channel: String(parsed.channel || parsed.uploader || "").trim(),
+          channelUrl: String(parsed.channel_url || "").trim(),
+          uploadDate: String(parsed.upload_date || "").trim(),
+          sourceUrl: url,
+        };
+        metadata = { type: "youtube", ...youtubeInfo, metadataStripped: true };
+      } catch {
+        console.warn("No se pudo interpretar la metadata de YouTube; se continuará sin título original.");
+      }
+    } else {
+      const infoErr = ((infoRes.stderr || "") + "\n" + (infoRes.stdout || "")).trim();
+      if (/sign in to confirm|confirm you.?re not a bot/i.test(infoErr)) {
+        console.warn("YouTube pidió verificación anti-bot al leer metadata. Si la descarga falla, configura cookies frescas en secrets/youtube/cookies.txt o YTDLP_COOKIES.");
+      } else {
+        console.warn("No se pudo recuperar la metadata de YouTube; se continuará sin título original.");
+      }
+    }
     const outVideo = path.join(p.sourceDir, "video-original.%(ext)s");
     const outAudio = path.join(p.sourceDir, "audio-original.%(ext)s");
 
     console.log("Descargando vídeo (solo vídeo)...");
-    runOrThrowTee(ytdlp, [
-      ...ytdlpCookiesArgs(),
-      "--no-playlist",
+    runYtDlpOrThrow([
       // Preferir H.264/AVC para máxima compatibilidad con el renderer de HyperFrames (AV1/VP9 pueden dar vídeo negro).
       "-f", "bv*[vcodec^=avc1][ext=mp4]/bv*[vcodec^=avc1]/bv*[ext=mp4]/bv*/bestvideo[ext=mp4]/bestvideo/best",
       "-o", outVideo,
       url,
-    ]);
+    ], "descarga-video");
 
     console.log("Descargando audio...");
-    runOrThrowTee(ytdlp, [
-      ...ytdlpCookiesArgs(),
-      "--no-playlist",
+    runYtDlpOrThrow([
       "-f", "bestaudio[ext=m4a]/bestaudio/best",
       "-o", outAudio,
       url,
-    ]);
+    ], "descarga-audio");
 
     const videoOriginal = findFirst(p.sourceDir, /^video-original\.(mp4|mkv|webm|mov|m4v)$/);
     const audioOriginal = findFirst(p.sourceDir, /^audio-original\.(m4a|mp3|wav|webm|opus|aac|mp4)$/);
@@ -418,7 +512,11 @@ function cmdIngest(args) {
       if (/\.info\.json$/i.test(leftover)) fs.rmSync(path.join(p.sourceDir, leftover), { force: true });
     }
     if (exists(p.metadataJson)) fs.rmSync(p.metadataJson, { force: true });
-    metadata = { type: "youtube", sourceUrl: url, metadataStripped: true };
+    if (!metadata.title) metadata = { type: "youtube", sourceUrl: url, metadataStripped: true };
+  }
+
+  if (metadata && Object.keys(metadata).length) {
+    writeJson(p.metadataJson, metadata);
   }
 
   const input = {
@@ -426,6 +524,7 @@ function cmdIngest(args) {
     type: sourceType,
     url: url || null,
     file: file || null,
+    ...(metadata.title ? { title: metadata.title } : {}),
     createdAt: nowIso(),
     reuseConfirmedByUser: Boolean(args["reuse-confirmed"] || args.yes || false),
     brief: brief || null,
@@ -858,7 +957,10 @@ function cmdCaptions(args) {
     throw new Error(`Ya existe ${p.captionsJson}. Usa --force para regenerarlo.`);
   }
   const raw = readJson(p.transcriptJson);
-  if (raw && raw.error) throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de generar subtítulos.`);
+  if (raw && raw.error) {
+    const detail = String(raw.detail || raw.message || raw.error || "").trim();
+    throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de generar subtítulos.${detail ? `\nDetalle: ${detail}` : ""}`);
+  }
   const words = normalizeTranscript(raw);
   if (!words.length) throw new Error("La transcripción no contiene palabras.");
 
@@ -964,7 +1066,8 @@ function cmdSelect(args) {
   if (!exists(p.transcriptJson)) throw new Error(`No existe transcript.json: ${p.transcriptJson}`);
   const raw = readJson(p.transcriptJson);
   if (raw && raw.error) {
-    throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de seleccionar.`);
+    const detail = String(raw.detail || raw.message || raw.error || "").trim();
+    throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de seleccionar.${detail ? `\nDetalle: ${detail}` : ""}`);
   }
   const words = normalizeTranscript(raw);
   const segments = transcriptToSegments(words, { maxSeconds: 20, gap: 0.8 });
@@ -1011,7 +1114,7 @@ function cmdSelect(args) {
 
   const edl = readJson(p.edlJson);
   const selected = (edl.clips || []).filter((c) => c.selected);
-  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null, silences }));
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: edl.source, selectedClips: selected, subtitles: edl.subtitles || null, silences, cover: edl.cover || null }));
   console.log(`Revisión creada: ${p.reviewMd}`);
 
   const shouldTighten = args.tighten !== false && args["no-tighten"] !== true;
@@ -1056,7 +1159,10 @@ function cmdTighten(args) {
 
   const edl = readJson(p.edlJson);
   const raw = readJson(p.transcriptJson);
-  if (raw && raw.error) throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de tighten.`);
+  if (raw && raw.error) {
+    const detail = String(raw.detail || raw.message || raw.error || "").trim();
+    throw new Error(`La transcripción contiene un error. Revisa ${p.transcriptJson} antes de tighten.${detail ? `\nDetalle: ${detail}` : ""}`);
+  }
   const words = normalizeTranscript(raw);
 
   const silencesPath = path.join(p.work, "silences.json");
@@ -1100,7 +1206,7 @@ function cmdTighten(args) {
 
   writeJson(p.edlJson, next);
   const selected = (next.clips || []).filter((c) => c.selected);
-  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: next.source, selectedClips: selected, subtitles: next.subtitles || null, silences }));
+  writeText(p.reviewMd, buildReviewMarkdown({ slug, source: next.source, selectedClips: selected, subtitles: next.subtitles || null, silences, cover: next.cover || null }));
   console.log(`EDL actualizada: ${p.edlJson}`);
   console.log(`Revisión actualizada: ${p.reviewMd}`);
 
@@ -1147,14 +1253,22 @@ function cmdCompose(args) {
     const bStart = Array.isArray(b.ranges) && b.ranges.length ? b.ranges[0].start : (b.start || 0);
     return aStart - bStart;
   });
-  const total = round2(selected.reduce((a, c) => {
+  const clipsTotal = round2(selected.reduce((a, c) => {
     const ranges = Array.isArray(c.ranges) && c.ranges.length ? c.ranges : [{ start: c.start, end: c.end }];
     return a + ranges.reduce((s, r) => s + (r.end - r.start), 0);
   }, 0));
-  const durW = durationWarnings({ clips: selected.map((c) => ({ ...c, selected: true })) });
+  const cover = prepareCoverAsset({ p, edl, selected, args, force });
+  if (cover) {
+    edl.cover = cover;
+    // Persistir cover en EDL para que sea fuente de verdad / editable.
+    try { writeJson(p.edlJson, { ...edl, cover }); } catch {}
+  }
+  const coverDur = (cover?.enabled ? (Number(cover.durationSeconds) || 0) : 0);
+  const total = round2(clipsTotal + coverDur);
+  const durW = durationWarnings({ clips: selected.map((c) => ({ ...c, selected: true })), cover });
   const maxAllowed = (TARGET.maxDuration || 120) + (TARGET.hardTolerance || 0);
   if (total > maxAllowed) {
-    throw new Error(`Duración seleccionada ${total}s supera el máximo ${TARGET.maxDuration}s (margen ${TARGET.hardTolerance || 0}s).`);
+    throw new Error(`Duración seleccionada ${total}s supera el máximo ${TARGET.maxDuration}s (margen ${TARGET.hardTolerance || 0}s, incluyendo portada ${coverDur}s).`);
   }
   if (durW.warnings.length) {
     for (const w of durW.warnings) console.log(`Aviso: ${w}`);
@@ -1246,6 +1360,13 @@ function cmdCompose(args) {
   if (!exists(assetSource)) {
     fs.copyFileSync(p.sourceMp4, assetSource);
   }
+  const assetBrandLogo = path.join(p.hfAssets, "el-panoramax-logo.png");
+  if (!exists(BRAND_LOGO_SOURCE)) {
+    throw new Error(`No existe el logotipo editorial: ${BRAND_LOGO_SOURCE}`);
+  }
+  if (!exists(assetBrandLogo)) {
+    fs.copyFileSync(BRAND_LOGO_SOURCE, assetBrandLogo);
+  }
   // Asegurar que la fuente de trabajo no conserva metadatos.
   stripMediaMetadata(p.sourceMp4);
   if (exists(assetSource) && !fs.lstatSync(assetSource).isSymbolicLink()) {
@@ -1253,10 +1374,10 @@ function cmdCompose(args) {
   }
 
   const sourceRelPath = "assets/source.mp4";
-  const html = buildCompositionHtml({ projectName: `El Panoramax — ${slug}`, sourceRelPath, selectedClips: selected, captions });
+  const html = buildCompositionHtml({ projectName: `El Panoramax — ${slug}`, sourceRelPath, selectedClips: selected, captions, cover });
   writeText(p.hfIndex, html);
 
-  let cursor = 0;
+  let cursor = round2(coverDur);
   let segIdx = 0;
   for (const clip of selected) {
     const ranges = Array.isArray(clip.ranges) && clip.ranges.length ? clip.ranges : [{ start: clip.start, end: clip.end }];
@@ -1272,8 +1393,10 @@ function cmdCompose(args) {
   }
 
   const captionsLine = captions?.enabled ? `\n- Subtítulos: ${captions.language || "es"} (${captions.mode || "headline-then-captions"}, ${captions.items.length} cues, needsReview=${captions.needsReview})` : "";
-  writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s\n- Clips: ${selected.length}${captionsLine}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
+  const coverLine = cover?.enabled ? `\n- Portada: ${cover.durationSeconds}s (frame ${cover.sourceFrameAt ?? "auto"}, headline: ${cover.headline ? "sí" : "no"})` : "\n- Portada: desactivada";
+  writeText(path.join(p.hfDir, "README.md"), `# HyperFrames — ${slug}\n\nProyecto generado desde edit-decision-list.json.\n- Fuente: ${sourceRelPath}\n- Duración: ${total}s (clips ${clipsTotal}s + portada ${coverDur}s)\n- Clips: ${selected.length}${captionsLine}${coverLine}\n\nNo regenerar con --force si ya hiciste cambios manuales.\n`);
   console.log(`Proyecto HyperFrames creado: ${p.hfIndex}`);
+  if (cover?.enabled) console.log(`Portada incluida: ${cover.image} (${cover.durationSeconds}s, frame en ${cover.sourceFrameAt ?? "auto"}s)${cover.headline ? ` — "${cover.headline}"` : " — sin headline"}`);
 }
 
 function cmdPreview(args) {
@@ -1412,6 +1535,91 @@ function buildAutoSplitSegments({ duration, sceneChanges, silences, words, minSe
     .filter((s) => s.duration > 0.5);
 }
 
+function defaultCoverHeadline(selected) {
+  const first = (selected || [])[0] || {};
+  const raw = String(first.headline || first.title || "").trim();
+  return sanitizePublishTitle(raw, 110) || cleanOriginalTitle(raw, 110) || "";
+}
+
+function prepareCoverAsset({ p, edl, selected, args, force = false }) {
+  const noCover = args["no-cover"] === true || args.cover === false || String(args.cover || "").toLowerCase() === "false";
+  if (noCover) {
+    const existing = normalizeCover(edl?.cover);
+    return existing ? { ...existing, enabled: false } : { enabled: false, durationSeconds: 0.033, mode: "auto-frame", image: "assets/cover.jpg", headline: "", showBrand: true, style: "dark-gradient", needsReview: false };
+  }
+
+  const first = (selected || [])[0] || null;
+  const defaultHeadline = defaultCoverHeadline(selected);
+  const existing = normalizeCover(edl?.cover);
+  const explicitEnable = args.cover === true || args.cover === "true" || args["cover-frame-at"] !== undefined || args["cover-image"] !== undefined || args["cover-headline"] !== undefined || args["cover-duration"] !== undefined;
+  const enabled = explicitEnable ? true : (existing ? existing.enabled : true); // por defecto activo
+
+  const mode = args["cover-image"] ? "manual-image" : (existing?.mode || "auto-frame");
+  const durationSeconds = args["cover-duration"] !== undefined
+    ? Number(args["cover-duration"])
+    : (existing?.durationSeconds ?? 0.033);
+  const headline = args["cover-headline"] !== undefined
+    ? sanitizePublishTitle(String(args["cover-headline"] || ""), 110)
+    : (existing?.headline || defaultHeadline);
+
+  let sourceFrameAt = existing?.sourceFrameAt ?? null;
+  if (args["cover-frame-at"] !== undefined) sourceFrameAt = Number(args["cover-frame-at"]);
+  if (sourceFrameAt === null || !Number.isFinite(sourceFrameAt)) {
+    // Frame nítido cerca del inicio del primer clip seleccionado (evita frame negro/inicial).
+    if (first) {
+      const ranges = Array.isArray(first.ranges) && first.ranges.length ? first.ranges : [{ start: first.start || 0, end: first.end || 0 }];
+      const s = Number(ranges[0]?.start || 0);
+      sourceFrameAt = round2(Math.max(0, s + 0.2));
+    } else {
+      sourceFrameAt = 0.2;
+    }
+  }
+  sourceFrameAt = Math.max(0, round2(sourceFrameAt));
+
+  const coverImageName = "cover.jpg";
+  const coverWorkPath = path.join(p.work, coverImageName);
+  const coverAssetPath = path.join(p.hfAssets, coverImageName);
+  const manualImage = args["cover-image"] ? path.resolve(String(args["cover-image"])) : null;
+
+  ensureDir(p.work);
+  ensureDir(p.hfAssets);
+
+  const shouldBuild = force || !exists(coverWorkPath) || Boolean(args["cover-frame-at"]) || Boolean(args["cover-image"]) || !existing;
+  if (shouldBuild) {
+    const input = (manualImage && exists(manualImage)) ? manualImage : p.sourceMp4;
+    if (manualImage && !exists(manualImage)) throw new Error(`No existe la imagen de portada: ${manualImage}`);
+    if (!manualImage && !exists(p.sourceMp4)) throw new Error(`No existe fuente para extraer portada: ${p.sourceMp4}`);
+
+    const vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.06:saturation=1.03:brightness=-0.01,unsharp=5:5:0.35:5:5:0.0,format=yuvj420p";
+    const ffArgs = ["-y"];
+    if (!manualImage) ffArgs.push("-ss", String(sourceFrameAt));
+    ffArgs.push("-i", input, "-frames:v", "1", "-vf", vf, "-q:v", "2", coverWorkPath);
+    runOrThrow("ffmpeg", ffArgs, { stdio: "pipe" });
+  }
+
+  if (!exists(coverWorkPath)) {
+    console.warn(`Aviso: no se pudo generar portada en ${coverWorkPath}. Se compone sin portada.`);
+    return normalizeCover({ enabled: false, durationSeconds: 0.033, mode, image: "assets/cover.jpg", sourceFrameAt, headline: headline || "", showBrand: true, style: "dark-gradient", needsReview: true });
+  }
+
+  // Copiar a assets de HyperFrames (archivo real, no symlink)
+  const assetStat = fs.lstatSync(coverAssetPath, { throwIfNoEntry: false });
+  if (assetStat?.isSymbolicLink()) fs.rmSync(coverAssetPath, { force: true });
+  fs.copyFileSync(coverWorkPath, coverAssetPath);
+
+  return normalizeCover({
+    enabled,
+    durationSeconds: round2(Number.isFinite(durationSeconds) ? durationSeconds : 0.033),
+    mode,
+    image: "assets/cover.jpg",
+    sourceFrameAt,
+    headline: headline || "",
+    showBrand: true,
+    style: "dark-gradient",
+    needsReview: !headline,
+  }, { defaultHeadline });
+}
+
 function ensureSymlinkOrCopy(target, linkPath) {
   if (exists(linkPath)) return;
   ensureDir(path.dirname(linkPath));
@@ -1538,7 +1746,7 @@ function cmdSplit(args) {
     edl.summary.selectedCount = edl.clips.filter((c) => c.selected).length;
     edl.summary.selectedDuration = round2(edl.clips.filter((c) => c.selected).reduce((a, c) => a + clipDuration(c), 0));
     writeJson(part.edlJson, edl);
-    writeText(part.reviewMd, buildReviewMarkdown({ slug: partSlug, source: edl.source, selectedClips: edl.clips.filter((c) => c.selected), subtitles: edl.subtitles || null, silences }));
+    writeText(part.reviewMd, buildReviewMarkdown({ slug: partSlug, source: edl.source, selectedClips: edl.clips.filter((c) => c.selected), subtitles: edl.subtitles || null, silences, cover: edl.cover || null }));
 
     try {
       refreshPublishTitle({ p: part, force: true, reason: "split", args });
@@ -1737,7 +1945,11 @@ function exportOne(slug, approve) {
   const check = hyperframes(["check", "--json"], { cwd: p.hfDir });
   process.stdout.write(check.stdout || "");
   process.stderr.write(check.stderr || "");
-  if (check.status !== 0) throw new Error(`hyperframes check falló (${slug}). Corrige errores antes de exportar.`);
+  if (check.status !== 0) {
+    const detail = ((check.stderr || "") + "\n" + (check.stdout || "")).trim();
+    const tail = detail.length > 4000 ? detail.slice(-4000) : detail;
+    throw new Error(`hyperframes check falló (${slug}). Corrige errores antes de exportar.${tail ? `\n${tail}` : ""}`);
+  }
 
   ensureDir(p.published);
   const out = p.finalMp4;
@@ -1809,19 +2021,7 @@ function pickUploadFile(p, explicitFile) {
   throw new Error(`No se encontró vídeo para subir. Exporta primero (${p.finalMp4}) o pasa --file <ruta.mp4>.`);
 }
 
-function toHashtag(tag) {
-  const clean = String(tag || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9]/g, "");
-  return clean ? `#${clean}` : "";
-}
-
-function buildHashtags(tags) {
-  return Array.from(new Set((Array.isArray(tags) ? tags : [])
-    .map((t) => toHashtag(t))
-    .filter(Boolean)));
-}
+// Hashtag helpers: fuente única en ./lib/tags.mjs
 
 function readOriginalVideoTitle(p) {
   const metadata = exists(p.metadataJson) ? readJson(p.metadataJson, null) : null;
@@ -1991,7 +2191,13 @@ function refreshPublishTitle({ p, force = false, reason = "", args = {} } = {}) 
       const anchorHit = anchor && aiNorm.includes(anchor);
       // El original de YouTube manda: aceptar IA solo si mantiene ancla fuerte al original.
       const anchoredToOriginal = !originalNorm ? true : (anchorHit || overlapRatio >= 0.45);
-      const lint = lintPublishTitle(aiTitle, { originalTitle: derived.originalTitle || originalTitle, topicTitle, slug: p.slug });
+       const lint = lintPublishTitle(aiTitle, {
+         originalTitle: derived.originalTitle || originalTitle,
+         topicTitle,
+         clipText,
+         description: String(publishMeta?.description || ""),
+         slug: p.slug,
+       });
       // Tags: solo los observados en YouTube (hard gate, no inventados).
       const observedPool = viralTagPlan.pool || [];
       const filteredAiTags = filterToObservedTags(ai.tags || [], observedPool);
@@ -2026,36 +2232,113 @@ function refreshPublishTitle({ p, force = false, reason = "", args = {} } = {}) 
     ? { ...derived, title: aiInfo.title, source: "ai", aiTitle: aiInfo.title, warnings: [], qualityScore: undefined }
     : derived;
 
-  // Lint de calidad final (avisos, no bloquea salvo título vacío).
-  const finalLint = lintPublishTitle(finalDerived.title, {
+  const derivedLint = lintPublishTitle(finalDerived.title, {
     originalTitle: derived.originalTitle || originalTitle,
     topicTitle,
+    clipText,
+    description: String(publishMeta?.description || ""),
     slug: p.slug,
   });
 
   const current = String(publishMeta?.title || "").trim();
   const isGenericCurrent = isGenericPublishTitle(current, { topicTitle, slug: p.slug });
   const prevSource = String(publishMeta?.titleSource || "");
-  // Solo se conserva una edición explícitamente manual. Los títulos antiguos
-  // generados por reglas o por el título original se regeneran.
-  const prevLooksManual = ["manual-or-existing", "manual", "edl"].includes(prevSource);
+  const currentLint = current ? lintPublishTitle(current, {
+    originalTitle: derived.originalTitle || originalTitle,
+    topicTitle,
+    clipText,
+    description: String(publishMeta?.description || ""),
+    slug: p.slug,
+  }) : null;
+  // Solo se conserva una edición manual si supera la misma puerta de calidad
+  // que un título automático. Los títulos antiguos no reciben una excepción.
+  const prevLooksManual = ["manual-or-existing", "manual", "edl"].includes(prevSource)
+    && Boolean(currentLint?.ok);
   const shouldUpdate = force || !prevLooksManual || isGenericCurrent;
+  let selectedTitle = !shouldUpdate && current ? current : finalDerived.title;
+  let selectedSource = !shouldUpdate && current ? prevSource : finalDerived.source;
+  let finalLint = !shouldUpdate && current ? currentLint : derivedLint;
+  let titleImprovement = null;
+
+  if (!finalLint?.ok) {
+    const reasons = (finalLint?.critical || finalLint?.warnings || ["calidad-insuficiente"]).join(", ");
+    console.warn(`Título no alcanza 8/10 (${finalLint?.score ?? 0}/10: ${reasons}). Intentando mejora automática...`);
+
+    if (!aiDisabled && aiCmd) {
+      const newsTags = Array.isArray(publishMeta?.tags) ? publishMeta.tags : [];
+      const feedbackPrompt = buildMetadataPrompt({
+        originalTitle: originalTitle || derived.originalTitle || "",
+        topicTitle,
+        clipText,
+        newsTags,
+        candidateTags: viralTagPlan.selected.length ? viralTagPlan.selected : viralTagPlan.pool.slice(0, 30).map((t) => t.tag),
+      }) + `\n\nIMPORTANTE: el título anterior fue rechazado por calidad (${finalLint?.score ?? 0}/10). Problemas: ${reasons}. Corrige esos problemas manteniendo fidelidad al clip y al original, y congruencia con la descripción. Devuelve solo JSON.`;
+      const retry = generateMetadataWithCommand({ cmd: aiCmd, prompt: feedbackPrompt, timeoutMs: aiTimeoutMs });
+      const retryTitle = retry.ok ? String(retry?.metadata?.title || "").trim() : "";
+      if (retryTitle) {
+        const validated = validateAiTitle(retryTitle, { originalTitle: originalTitle || derived.originalTitle || "", topicTitle, clipText });
+        const cleaned = cleanOriginalTitle(validated.title || retryTitle, 100);
+        const lint = lintPublishTitle(cleaned, { originalTitle: derived.originalTitle || originalTitle, topicTitle, clipText, description: String(publishMeta?.description || ""), slug: p.slug });
+        titleImprovement = { attempted: true, accepted: Boolean(validated.ok && lint.ok), score: lint.score, warnings: lint.warnings, title: cleaned };
+        if (validated.ok && lint.ok) {
+          selectedTitle = cleaned;
+          selectedSource = "ai-improved";
+          finalLint = lint;
+          console.log(`Título mejorado automáticamente (${lint.score}/10): ${cleaned}`);
+        } else {
+          console.warn(`Mejora automática no superó la puerta (${lint.score}/10). Se elegirá el mejor candidato disponible.`);
+        }
+      } else {
+        console.warn(`Mejora automática no disponible: ${retry?.error || "sin respuesta"}`);
+        titleImprovement = { attempted: true, accepted: false, error: retry?.error || "sin respuesta" };
+      }
+    } else {
+      console.warn("Mejora automática omitida (IA desactivada/no configurada).");
+      titleImprovement = { attempted: false, reason: "ai-disabled" };
+    }
+
+    if (!finalLint?.ok) {
+      const candidates = [
+        { title: selectedTitle, source: selectedSource, lint: finalLint },
+        { title: finalDerived.title, source: finalDerived.source || "derived", lint: derivedLint },
+        { title: cleanOriginalTitle(originalTitle || "", 100), source: "original-video-title", lint: lintPublishTitle(cleanOriginalTitle(originalTitle || "", 100), { originalTitle: derived.originalTitle || originalTitle, topicTitle, clipText, description: String(publishMeta?.description || ""), slug: p.slug }) },
+      ].filter((c) => String(c.title || "").trim());
+      const seen = new Set();
+      const uniq = [];
+      for (const c of candidates) {
+        const k = String(c.title || "").toLowerCase().replace(/\s+/g, " ").trim();
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        uniq.push(c);
+      }
+      uniq.sort((a, b) => (Number(b.lint?.score) || 0) - (Number(a.lint?.score) || 0));
+      const best = uniq[0];
+      if (best?.title) {
+        selectedTitle = best.title;
+        selectedSource = best.source;
+        finalLint = best.lint || finalLint;
+      }
+      const finalReasons = (finalLint?.critical || finalLint?.warnings || ["calidad-insuficiente"]).join(", ");
+      console.warn(`Título aplicado con aviso de calidad (${finalLint?.score ?? 0}/10: ${finalReasons}). No se cancela la salida/subida.`);
+    }
+  }
 
   const nextMeta = { ...(publishMeta && typeof publishMeta === "object" ? publishMeta : {}) };
-  if (!nextMeta.title || shouldUpdate) nextMeta.title = finalDerived.title;
-  nextMeta.titleSource = shouldUpdate ? finalDerived.source : (nextMeta.titleSource || "manual-or-existing");
+  if (!nextMeta.title || shouldUpdate) nextMeta.title = selectedTitle;
+  nextMeta.titleSource = selectedSource || (nextMeta.titleSource || "manual-or-existing");
   nextMeta.titleDerivedAt = nowIso();
   nextMeta.titleDerivation = {
     reason: reason || "auto",
-    source: finalDerived.source,
+     source: selectedSource,
     originalTitle: derived.originalTitle || "",
     topicTitle: derived.topicTitle || "",
     extractiveTitle: derived.extractiveTitle || "",
     partIndex: partIndex || undefined,
     partTotal: partTotal || undefined,
     ai: aiInfo,
-    keptExisting: !shouldUpdate,
+     keptExisting: !shouldUpdate,
     quality: finalLint,
+    improvement: titleImprovement,
   };
   const observedPool = viralTagPlan.pool || [];
   const observedSelected = viralTagPlan.selected || [];
@@ -2085,12 +2368,19 @@ function refreshPublishTitle({ p, force = false, reason = "", args = {} } = {}) 
   nextMeta.tagsSource = observedPool.length ? "youtube-observed" : (publishMeta?.tagsSource || "brand-only");
   nextMeta.tagsObservedAt = nowIso();
   nextMeta.tagsObserved = filterToObservedTags(viralTags, observedPool);
+  // Mantener hashtags de descripción alineados con los tags finales (bloque corto).
+  const descHashtags = selectHashtagsForDescription(nextMeta.tags, { max: 6, brand: "El Panoramax" });
+  if (nextMeta.description) {
+    nextMeta.description = replaceTrailingHashtagBlock(String(nextMeta.description), descHashtags);
+  }
+  nextMeta.descriptionHashtags = descHashtags;
   nextMeta.tagsPlan = {
     sourceVideo: viralTagPlan.sourceVideo || null,
     channels: (viralTagPlan.channels || []).slice(0, 10),
     poolSize: observedPool.length,
     entriesCount: viralTagPlan.entriesCount || 0,
     selected: finalTags.slice(0, 30),
+    descriptionHashtags: descHashtags,
   };
   if (topicTitle && !nextMeta.tema) nextMeta.tema = topicTitle;
   ensureDir(p.work);
@@ -2098,56 +2388,79 @@ function refreshPublishTitle({ p, force = false, reason = "", args = {} } = {}) 
 
   // Mantener la composición sincronizada con el metadato de publicación.
   const edlProjectTitle = String(edl.projectTitle || "").trim();
+  const edlProjectTitleSource = String(edl.projectTitleSource || "").trim();
+  const edlManualTitle = ["manual", "manual-or-existing", "edl"].includes(edlProjectTitleSource)
+    && edlProjectTitle && !isGenericPublishTitle(edlProjectTitle, { topicTitle, slug: p.slug });
+  const edlPublishTitleManual = String(edl?.publish?.title || "").trim();
+  const edlHasExplicitPublishTitle = edlPublishTitleManual && !isGenericPublishTitle(edlPublishTitleManual, { topicTitle, slug: p.slug });
   const edlGeneric = isGenericPublishTitle(edlProjectTitle, { topicTitle, slug: p.slug });
-  if (force || edlGeneric || shouldUpdate) {
+  let edlDirty = false;
+  if (!edlManualTitle && !edlHasExplicitPublishTitle && (force || edlGeneric || shouldUpdate)) {
     edl.projectTitle = nextMeta.title;
     edl.projectTitleSource = nextMeta.titleSource;
-    writeJson(p.edlJson, edl);
+    edlDirty = true;
   }
+  // Refrescar bloque de hashtags en descripciones de EDL (sin tocar el texto manual).
+  if (edl.publish && typeof edl.publish === "object" && edl.publish.description) {
+    const next = replaceTrailingHashtagBlock(String(edl.publish.description), descHashtags);
+    if (next !== edl.publish.description) { edl.publish.description = next; edlDirty = true; }
+  }
+  if (edl.projectDescription) {
+    const next = replaceTrailingHashtagBlock(String(edl.projectDescription), descHashtags);
+    if (next !== edl.projectDescription) { edl.projectDescription = next; edlDirty = true; }
+  }
+  if (edlDirty) writeJson(p.edlJson, edl);
 
   const changed = current !== nextMeta.title;
   console.log(`Título publicación: "${nextMeta.title}"${changed ? " (actualizado)" : " (conservado)"} [${nextMeta.titleSource}]`);
   if (derived.topicTitle && derived.topicTitle !== nextMeta.title) console.log(`Tema (contexto): "${derived.topicTitle}"`);
   if (derived.originalTitle && derived.originalTitle !== nextMeta.title) console.log(`Título original (YouTube, base): "${derived.originalTitle}"`);
   if (finalLint.warnings.length) console.log(`Avisos título: ${finalLint.warnings.join(", ")}`);
-  return { ...finalDerived, title: nextMeta.title, changed, publishMetaPath, ai: aiInfo, quality: finalLint };
+  return { ...finalDerived, title: nextMeta.title, source: selectedSource, changed, publishMetaPath, ai: aiInfo, quality: finalLint };
 }
 
 function buildUploadMetadata({ p, args }) {
-  // Las subidas también deben corregir trabajos antiguos que no pasaron por
-  // select/tighten después del cambio de metadatos.
-  if (!args.title) {
-    const existing = exists(path.join(p.work, "publish-meta.json"))
-      ? readJson(path.join(p.work, "publish-meta.json"), null) : null;
-    const source = String(existing?.titleSource || "");
-    if (!existing?.title || !["ai", "manual", "manual-or-existing", "edl"].includes(source)) {
-      try { refreshPublishTitle({ p, force: true, reason: "upload", args }); } catch (error) {
-        console.warn(`Aviso: no se pudo regenerar metadatos antes de subir: ${error.message}`);
-      }
-    }
-  }
-  const edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
+  let edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
   const publishMetaPath = path.join(p.work, "publish-meta.json");
+  let existing = exists(publishMetaPath) ? readJson(publishMetaPath, null) : null;
+
+  // Toda subida sin título explícito debe pasar por la generación actual.
+  // Esto corrige trabajos antiguos y evita reutilizar títulos que no alcanzan
+  // la puerta de calidad.
+  if (!args.title) {
+    refreshPublishTitle({ p, force: true, reason: "upload", args });
+    edl = exists(p.edlJson) ? readJson(p.edlJson, null) : null;
+    existing = exists(publishMetaPath) ? readJson(publishMetaPath, null) : null;
+  }
+  const topicTitle = String(existing?.tema || edl?.news?.tema || "").trim();
+  const edlPublishTitle = String(edl?.publish?.title || "").trim();
+  const edlProjectTitle = String(edl?.projectTitle || "").trim();
+  const edlProjectTitleSource = String(edl?.projectTitleSource || "").trim();
+  const edlManualTitleSource = ["manual", "manual-or-existing", "edl"].includes(edlProjectTitleSource);
+  const edlPublishTitleUsable = edlPublishTitle && !isGenericPublishTitle(edlPublishTitle, { topicTitle, slug: p.slug });
+  const edlProjectTitleUsable = edlProjectTitle && !isGenericPublishTitle(edlProjectTitle, { topicTitle, slug: p.slug })
+    && (edlManualTitleSource || !edlProjectTitleSource);
   const publishMeta = exists(publishMetaPath) ? readJson(publishMetaPath, null) : null;
   const selected = (edl?.clips || []).filter((c) => c.selected);
   const primary = selected[0] || (edl?.clips || [])[0] || null;
 
   const titleArg = args.title ? String(args.title).trim() : "";
-  const topicTitle = String(publishMeta?.tema || edl?.news?.tema || "").trim();
   const metaTitle = publishMeta?.title ? String(publishMeta.title).trim() : "";
   const originalTitle = readOriginalVideoTitle(p);
 
-  // Título canónico: usa la reescritura factual guardada en publish-meta.
-  // Si falta, se deriva de nuevo a partir del original y del clip.
+  // Título canónico: prioridad a publish.title explícito de la EDL, luego
+  // projectTitle manual de la EDL, luego publish-meta, y por último derivación.
   let derived = null;
   const norm = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   const originalClean = cleanOriginalTitle(originalTitle, 100);
   const originalAnchor = norm(originalClean).slice(0, Math.min(28, norm(originalClean).length));
   const metaTitleAnchored = !originalAnchor || norm(metaTitle).includes(originalAnchor);
   const metaSource = String(publishMeta?.titleSource || "");
-  const metaManual = metaSource === "manual-or-existing" || metaSource === "edl";
-  const metaTitleUsable = metaTitle && !isGenericPublishTitle(metaTitle, { topicTitle, slug: p.slug }) && (metaManual || metaTitleAnchored || !originalClean);
-  if (!titleArg && !metaTitleUsable) {
+  const metaManual = metaSource === "manual-or-existing" || metaSource === "edl" || metaSource === "manual";
+  const metaAi = metaSource === "ai";
+  const metaTitleUsable = metaTitle && !isGenericPublishTitle(metaTitle, { topicTitle, slug: p.slug })
+    && (metaManual || metaAi || metaTitleAnchored || !originalClean);
+  if (!titleArg && !edlPublishTitleUsable && !edlProjectTitleUsable && !metaTitleUsable) {
     const transcriptRaw = exists(p.transcriptJson) ? readJson(p.transcriptJson, null) : null;
     const transcriptWords = normalizeTranscript(transcriptRaw);
     const partMatch = String(p.slug || "").match(/-part-(\d+)$/i);
@@ -2162,12 +2475,10 @@ function buildUploadMetadata({ p, args }) {
   }
   const title =
     titleArg ||
+    (edlPublishTitleUsable ? edlPublishTitle : "") ||
+    (edlProjectTitleUsable ? edlProjectTitle : "") ||
     (metaTitleUsable ? metaTitle : "") ||
-    (derived?.title || "") ||
-    cleanOriginalTitle(originalTitle, 100) ||
-    sanitizePublishTitle(topicTitle, 100) ||
-    sanitizePublishTitle(String(p.slug || "").replace(/[-_]+/g, " "), 100) ||
-    "Reel";
+    (derived?.title || "");
 
   const tagsArg = args.tags ? String(args.tags) : "";
   const tags = tagsArg
@@ -2177,7 +2488,11 @@ function buildUploadMetadata({ p, args }) {
       : ["El Panoramax"]);
 
   const descArg = args.description ? String(args.description).trim() : "";
+  const edlPublishDescription = String(edl?.publish?.description || "").trim();
   let description = descArg;
+  if (!description && edlPublishDescription) {
+    description = edlPublishDescription;
+  }
   if (!description && publishMeta?.description) {
     description = String(publishMeta.description).trim();
   }
@@ -2195,7 +2510,8 @@ function buildUploadMetadata({ p, args }) {
       if (q) lines.push("", `"${q}"`);
     }
     lines.push("", "Editado con El Panoramax.");
-    const hashtags = buildHashtags(tags);
+    // Descripción: pocos hashtags relevantes. Los tags completos se envían como metadata de YouTube.
+    const hashtags = selectHashtagsForDescription(tags, { max: 6, brand: "El Panoramax" });
     if (hashtags.length) {
       lines.push("");
       lines.push(hashtags.join(" "));
@@ -2204,15 +2520,29 @@ function buildUploadMetadata({ p, args }) {
   } else if (!descArg) {
     // Los tags/hashtags se gestionan automáticamente (observados en YouTube). Si la
     // descripción guardada ya trae hashtags viejos, reemplazarlos por los actuales.
-    const hashtags = buildHashtags(tags);
-    const withoutHashtagBlock = String(description)
-      .replace(/(?:\n|^)\s*(?:#[\p{L}\p{N}_]+(?:\s+#[\p{L}\p{N}_]+)*)\s*$/u, "")
-      .trim();
-    if (hashtags.length) {
-      description = `${withoutHashtagBlock}\n\n${hashtags.join(" ")}`.trim();
-    } else {
-      description = withoutHashtagBlock;
-    }
+    // Se limita el bloque de descripción; los tags completos quedan en metadata.
+    const hashtags = selectHashtagsForDescription(tags, { max: 6, brand: "El Panoramax" });
+    description = replaceTrailingHashtagBlock(description, hashtags);
+  }
+
+  // La publicación no puede continuar con un título heredado o un título
+  // explícito que no describa el clip y la descripción de este mismo slug.
+  let transcriptWords = [];
+  if (exists(p.transcriptJson)) {
+    const transcriptRaw = readJson(p.transcriptJson, null);
+    if (transcriptRaw && !transcriptRaw.error) transcriptWords = normalizeTranscript(transcriptRaw);
+  }
+  const clipText = clipTextFromEdl(edl, transcriptWords) || String(primary?.quote || "").trim();
+  const titleQuality = lintPublishTitle(title, {
+    originalTitle,
+    topicTitle,
+    clipText,
+    description,
+    slug: p.slug,
+  });
+  if (!titleQuality.ok) {
+    const reasons = (titleQuality.critical || titleQuality.warnings || ["calidad-insuficiente"]).join(", ");
+    console.warn(`Aviso de calidad de título (${titleQuality.score}/10: ${reasons}). Se continúa con la subida/publicación y se mantiene el título aplicado.`);
   }
 
   // Caption Instagram: empieza por el título inteligente (lo que se presenta) + descripción/contexto.
@@ -2232,7 +2562,7 @@ function buildUploadMetadata({ p, args }) {
   }
 
   const categoryId = String(args["category-id"] || args.categoryId || "25");
-  return { title, description, caption, tags, privacyStatus, categoryId, originalTitle, topicTitle };
+  return { title, description, caption, tags, privacyStatus, categoryId, originalTitle, topicTitle, titleQuality };
 }
 
 async function cmdUpload(args) {
@@ -2244,7 +2574,7 @@ async function cmdUpload(args) {
   }
 
   const filePath = pickUploadFile(p, args.file);
-  const { title, description, tags, privacyStatus, categoryId } = buildUploadMetadata({ p, args });
+  const { title, description, tags, privacyStatus, categoryId, titleQuality } = buildUploadMetadata({ p, args });
 
   const clientSecretPath = path.resolve(String(args["client-secret"] || path.join(ROOT, "secrets/youtube/client_secret.json")));
   const tokenPath = path.resolve(String(args["token"] || path.join(ROOT, "secrets/youtube/token.json")));
@@ -2286,6 +2616,7 @@ async function cmdUpload(args) {
     title,
     description,
     tags,
+    titleQuality,
     categoryId,
     clientSecretPath: path.relative(ROOT, clientSecretPath),
     tokenPath: path.relative(ROOT, tokenPath),
@@ -2314,7 +2645,10 @@ async function cmdUploadFacebook(args) {
   }
 
   const filePath = pickUploadFile(p, args.file);
-  const { title, description, tags } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const { title, description, caption, tags } = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  // Facebook: usar la caption (título de YouTube + descripción/contexto), igual que Instagram,
+  // para que el título con el que se publica en YouTube aparezca también en la descripción.
+  const fbDescription = caption || description || title;
   const state = normalizeFacebookVideoState(args.state || "DRAFT");
   const configPath = path.resolve(String(args["page-config"] || path.join(ROOT, "secrets/facebook/page.json")));
   const cfg = loadFacebookConfig({ configPath });
@@ -2330,7 +2664,7 @@ async function cmdUploadFacebook(args) {
     configPath,
     filePath,
     title,
-    description,
+    description: fbDescription,
     videoState: state,
     scheduledPublishTime: args["scheduled-publish-time"] || null,
     onProgress: ({ loaded, total, phase }) => {
@@ -2350,7 +2684,7 @@ async function cmdUploadFacebook(args) {
     configPath,
     rootDir: ROOT,
     title,
-    description,
+    description: fbDescription,
     tags,
   });
   const receiptPath = saveFacebookReceipt({ publishedDir: p.published, receipt });

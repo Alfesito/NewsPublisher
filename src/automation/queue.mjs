@@ -14,8 +14,9 @@ export function enqueueVideo(queue, item) {
 }
 
 export function nextQueued(queue) {
+  const now = Date.now();
   return queue.items
-    .filter((i) => i.status === "queued")
+    .filter((i) => i.status === "queued" && (!i.notBefore || Date.parse(i.notBefore) <= now))
     .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || String(a.detectedAt).localeCompare(String(b.detectedAt)))[0] || null;
 }
 

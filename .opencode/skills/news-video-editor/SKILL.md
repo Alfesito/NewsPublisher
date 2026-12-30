@@ -31,6 +31,7 @@ Usa esta skill cuando el usuario quiera crear o continuar un Reel político en e
 - La EDL es la fuente de verdad editorial.
 - No sobrescribir `edit-decision-list.json` ni el proyecto HyperFrames si ya tienen cambios manuales, salvo petición explícita.
 - Usar `source-metadata.json`, `brief.md` y el título/descripción de la fuente como contexto para proponer `speaker`, `location` y `headline`; nunca inventar.
+- Portada (primer fotograma): `compose` genera por defecto una portada de 1 frame (~0.033s) desde un frame real del clip (`cover.jpg`) con gancho factual (`cover.headline`, derivado del headline/EDL). Ajustable con `--cover-duration`, `--cover-frame-at`, `--cover-image`, `--cover-headline`, `--no-cover`. No inventar texto.
 - Cada clip debe incluir contexto visible: arriba `speaker` + `location` solo cuando se sepan (si no, sin rótulo superior; nunca "Interlocutor desconocido"); abajo `headline` (resumen corto de lo ocurrido/lo que piensa).
 - El `headline` debe resumir el tramo seleccionado, no solo sus primeras palabras.
 - Si no hay transcripción/texto fiable, **no forzar textos en pantalla**: omitir headline/subtítulos no verificables y marcar revisión manual antes de componer/exportar.
