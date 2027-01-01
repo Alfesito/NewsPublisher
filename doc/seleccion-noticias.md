@@ -78,10 +78,10 @@ Configuración: `minRelevanceScore` en `config/youtube-channels.json` (por defec
 
 Una noticia candidata se acepta solo si:
 - `score >= minRelevanceScore`, y
-- tiene al menos 1 match no genérico, y
-- cumple una de estas condiciones:
-  - **Ancla en título o descripción** (`anchorInTitleOrDesc`) con score suficiente; o
-  - **2+ evidencias específicas fuertes** en título/descripción con score más alto (`minScore + 2`).
+- hay **al menos 2 evidencias específicas no genéricas** en título o descripción, y
+- al menos una de esas evidencias es una **ancla** en título o descripción.
+
+Esto evita falsos positivos por una sola entidad contextual (por ejemplo, una ciudad o país que aparece en títulos no relacionados).
 
 Resultados:
 - **Encola (`queued`)**: hay mejor candidata aceptada y no es ambigua.

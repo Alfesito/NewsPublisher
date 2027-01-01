@@ -182,11 +182,11 @@ export function rankNewsForVideo(video, newsIndex, opts = {}) {
   const accepted = rankedAll.filter((r) => {
     if (r.score < minScore) return false;
     if (r.nonGenericMatchCount <= 0) return false;
-    // Regla principal: ancla en título/desc y score suficiente.
-    if (r.anchorInTitleOrDesc && r.score >= minScore) return true;
-    // Alternativa: 2+ evidencias específicas en título/desc y score más alto.
-    if (r.nonGenericEvidenceCount >= 2 && r.strongMatchCount >= 2 && r.score >= minStrongScore) return true;
-    return false;
+    if (!r.anchorInTitleOrDesc) return false;
+    // Requiere al menos 2 evidencias específicas no genéricas en título/desc.
+    // Así evitamos falsos positivos por una sola entidad contextual (p. ej. "Barcelona").
+    if (r.nonGenericEvidenceCount < 2) return false;
+    return true;
   });
 
   // Una vez superado el umbral de relevancia, presentar la noticia más reciente.

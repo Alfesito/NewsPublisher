@@ -1152,6 +1152,7 @@ export async function processQueue(opts) {
             youtube: ["YouTube", ["upload", "--slug", s, "--approve", approveUpload, "--privacy", privacy]],
             facebook: ["Facebook", ["upload-facebook", "--slug", s, "--approve", approveUpload, "--state", facebookState]],
             instagram: ["Instagram", ["upload-instagram", "--slug", s, "--approve", approveUpload]],
+            tiktok: ["TikTok", ["upload-tiktok", "--slug", s, "--approve", approveUpload]],
           };
           const targets = (cfg.publishTargets || ["youtube"]).map((t) => targetDefs[t]).filter(Boolean);
           if (!targets.length) {

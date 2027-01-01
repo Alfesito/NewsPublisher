@@ -31,7 +31,7 @@ Este repositorio contiene un flujo semiautomático para crear Reels políticos v
 - Configuración de canales: `config/youtube-channels.json`.
 - Fuente de temáticas/noticias: `https://raw.githubusercontent.com/Alfesito/ObjectiveView/refs/heads/main/data/analisis_noticias.json` (`tags_noticias`, `tema`, `contexto`).
 - Filtro de título/descripción (gate): el título o la descripción del vídeo debe coincidir de forma **estricta** con al menos un tag específico (no genérico) de `https://raw.githubusercontent.com/Alfesito/News_Intelligence/refs/heads/main/data/tags_top30.json` (`titleTagsSourceUrl` en config): frase exacta por límites de palabra o todos los tokens significativos del tag. Si no coincide, se ignora antes de encolar.
-- Matching vídeo-noticia: se compara el vídeo (título/descripción y, tras analizar, transcripción) con las noticias por tags/tema. Solo se encola si supera `minRelevanceScore` (config, por defecto 6; mínimo 3) **y** hay evidencia suficiente: al menos una ancla específica en título/descripción, o 2+ evidencias específicas fuertes. Si la coincidencia es ambigua, borderline o la transcripción no confirma, queda en `needs_review`.
+- Matching vídeo-noticia: se compara el vídeo (título/descripción y, tras analizar, transcripción) con las noticias por tags/tema. Solo se encola si supera `minRelevanceScore` (config, por defecto 6; mínimo 3) **y** hay evidencia suficiente: al menos 2 evidencias específicas no genéricas en título/descripción, incluyendo 1 ancla. Si la coincidencia es ambigua, borderline o la transcripción no confirma, queda en `needs_review`.
 - Si tras analizar/transcribir se descarta el vídeo (p. ej. la transcripción apunta a otra noticia, o no confirma evidencia suficiente), no se dejan carpetas del slug en `reels/incoming`, `reels/work` ni `reels/published`.
 - Ejecución: `./script/run-automation.sh` (lógica en `src/automation/`).
 - Frecuencia: pasar `--watch` (o `--interval 3600`, por defecto 3600s = 1 hora). Para una sola ejecución usar `--once`.
@@ -60,6 +60,7 @@ node scripts/reel.mjs export --slug noticia-001 --approve "APROBAR VIDEO" [--all
 node scripts/reel.mjs upload --slug noticia-001 --approve "APROBAR UPLOAD" [--privacy private|unlisted|public]
 node scripts/reel.mjs upload-facebook --slug noticia-001 --approve "APROBAR UPLOAD" [--state DRAFT|PUBLISHED|SCHEDULED]
 node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPLOAD" [--caption "..."]
+node scripts/reel.mjs upload-tiktok --slug noticia-001 --approve "APROBAR UPLOAD" [--caption "..."]
 ```
 
 ## Estructura de trabajo
@@ -87,7 +88,7 @@ node scripts/reel.mjs upload-instagram --slug noticia-001 --approve "APROBAR UPL
 - **Curación de prescindibles:** después de `split`/selección, no añadir ni exportar partes prescindibles. Quedarse solo con las más importantes. Descartar (no seleccionar/no exportar) segmentos muy cortos o sin sustancia, especulativos, confusos/garbled, procedimentales/de bajo impacto, o redundantes cuando repiten el mismo mensaje (conservar la versión más clara y contundente). Dejar constancia breve del descarte.
 - Antes de exportar: duración dentro del máximo permitido (objetivo 60 s, máx 120 s con margen flexible), 1080x1920, 30 fps, audio original, `hyperframes check` en verde.
 - **HyperFrames media (evitar render negro/sin audio):** `hyperframes/assets/source.mp4` debe ser un **archivo real dentro del proyecto** (no symlink a una ruta fuera del proyecto). HyperFrames puede omitir media “outside the project” en proyectos no creados en esta máquina, y entonces el render sale negro/sin audio (404 del asset, sin stream de audio, bitrate muy bajo). Si `compose` dejó un symlink, reemplazarlo por copia del source antes de renderizar/exportar.
-- La subida/publicación (YouTube/Facebook/Instagram) exige aprobación explícita `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: publica solo con aprobación explícita.
+- La subida/publicación (YouTube/Facebook/Instagram/TikTok) exige aprobación explícita `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: publica solo con aprobación explícita. TikTok (app no auditada) se sube al inbox/borrador y requiere publicación manual en la app (semiautomático).
 
 ## Skills del proyecto
 

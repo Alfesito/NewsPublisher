@@ -44,6 +44,12 @@ import {
 } from "./lib/reel-utils.mjs";
 import { uploadVideoToYouTube } from "./lib/youtube-upload.mjs";
 import {
+  buildTikTokReceipt,
+  loadTikTokConfig,
+  saveTikTokReceipt,
+  uploadVideoToTikTokInbox,
+} from "./lib/tiktok-upload.mjs";
+import {
   buildFacebookReceipt,
   loadFacebookConfig,
   normalizeFacebookVideoState,
@@ -92,6 +98,7 @@ function usage() {
   node scripts/reel.mjs upload --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--tags "a,b"] [--privacy private|unlisted|public] [--category-id 25]
   node scripts/reel.mjs upload-facebook --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--state DRAFT|PUBLISHED|SCHEDULED] [--page-config secrets/facebook/page.json]
   node scripts/reel.mjs upload-instagram --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--share-to-feed] [--account-config secrets/instagram/account.json]
+  node scripts/reel.mjs upload-tiktok --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--account-config secrets/tictoc/credentials.json]
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
@@ -104,7 +111,8 @@ Notas:
 - merge une los vídeos finales generados en uno solo.
 - upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.
 - upload-facebook sube un Reel a una Página de Facebook (Graph API). Estado por defecto: DRAFT (borrador). Requiere aprobación explícita.
-- upload-instagram publica un Reel en una cuenta profesional de Instagram (Graph API). No hay borrador por API; requiere aprobación explícita.`);
+- upload-instagram publica un Reel en una cuenta profesional de Instagram (Graph API). No hay borrador por API; requiere aprobación explícita.
+- upload-tiktok sube un vídeo al inbox/borrador de TikTok (Content Posting API, modo semiautomático). Requiere aprobación explícita; debes publicar/terminar en la app de TikTok.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -324,6 +332,7 @@ function doctor() {
   console.log("- No se usan servicios de descarga web ni búsqueda automática.");
   console.log("- Upload a YouTube: requiere OAuth (client_secret.json) y aprobación explícita \"APROBAR UPLOAD\". La API key de .env no sirve para subir.");
   console.log("- Upload a Facebook: requiere Página + token de acceso en secrets/facebook/page.json y aprobación explícita \"APROBAR UPLOAD\". Por defecto sube como DRAFT.");
+  console.log("- Upload a TikTok: requiere credenciales OAuth en secrets/tictoc/credentials.json (o secrets/tiktok/account.json), autoriza la primera vez y sube al inbox (semiautomático). Requiere aprobación explícita \"APROBAR UPLOAD\".");
   console.log("- Upload a Instagram: requiere cuenta profesional vinculada + ig_user_id y token con permisos de Instagram. La API no soporta borrador; publica con aprobación explícita.");
 }
 
@@ -2761,6 +2770,67 @@ async function cmdUploadInstagram(args) {
   return result;
 }
 
+
+async function cmdUploadTikTok(args) {
+  const slug = resolveSlug(args);
+  const p = pathsFor(slug);
+  const approve = String(args.approve || "");
+  if (approve !== "APROBAR UPLOAD") {
+    throw new Error('Subida bloqueada. Debes pasar --approve "APROBAR UPLOAD" (la subida envía contenido a TikTok).');
+  }
+
+  const filePath = pickUploadFile(p, args.file);
+  const meta = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
+  const { title, description } = meta;
+  const caption = args.caption ? String(args.caption).trim() : (meta.caption || description || title);
+
+  const configPath = path.resolve(String(args["account-config"] || path.join(ROOT, "secrets/tictoc/credentials.json")));
+  const tokenPath = path.resolve(String(args["token"] || path.join(path.dirname(configPath), "token.json")));
+  const cfg = loadTikTokConfig({ configPath });
+
+  console.log("Subiendo vídeo a TikTok (inbox/borrador, semiautomático)");
+  console.log(`- archivo: ${filePath}`);
+  console.log(`- caption: ${caption.slice(0, 120)}${caption.length > 120 ? "..." : ""}`);
+  console.log(`- client_key: ${cfg.clientKey}`);
+  console.log(`- config: ${path.relative(ROOT, cfg.configPath || configPath)}`);
+  console.log(`- token: ${path.relative(ROOT, tokenPath)}`);
+  console.log("- nota: app no auditada => el vídeo se envía al inbox de TikTok y debes terminar/publicarlo manualmente en la app.");
+
+  const result = await uploadVideoToTikTokInbox({
+    configPath,
+    tokenPath,
+    filePath,
+    caption,
+    onProgress: ({ loaded, total, phase, chunk, chunks }) => {
+      if (!total) return;
+      if (phase === "upload") {
+        const pct = ((loaded / total) * 100).toFixed(1);
+        const chunkInfo = chunks ? ` chunk ${chunk}/${chunks}` : "";
+        process.stdout.write(`\r  progreso: ${pct}% (${(loaded / (1024 * 1024)).toFixed(1)}/${(total / (1024 * 1024)).toFixed(1)} MB)${chunkInfo}   `);
+      } else if (phase === "init") {
+        process.stdout.write("\r  iniciando subida en TikTok...   ");
+      }
+    },
+  });
+
+  process.stdout.write("\n");
+  const receipt = buildTikTokReceipt({
+    result,
+    slug,
+    filePath,
+    configPath: cfg.configPath || configPath,
+    tokenPath,
+    rootDir: ROOT,
+  });
+  const receiptPath = saveTikTokReceipt({ publishedDir: p.published, receipt });
+
+  console.log("Subida a inbox completada.");
+  console.log(`- publish_id: ${result.publishId}`);
+  console.log(`- estado: ${result.status}`);
+  console.log(`- recibo: ${receiptPath}`);
+  console.log("- siguiente paso: abre TikTok (notificaciones/inbox) y publica el borrador manualmente.");
+  return result;
+}
 function cmdExport(args) {
   const slug = resolveSlug(args);
   const approve = String(args.approve || "");
@@ -2797,6 +2867,7 @@ async function main() {
     if (cmd === "upload") return await cmdUpload(args);
     if (cmd === "upload-facebook" || cmd === "facebook-upload") return await cmdUploadFacebook(args);
     if (cmd === "upload-instagram" || cmd === "instagram-upload") return await cmdUploadInstagram(args);
+    if (cmd === "upload-tiktok" || cmd === "tiktok-upload") return await cmdUploadTikTok(args);
     usage();
     process.exitCode = 1;
   } catch (err) {

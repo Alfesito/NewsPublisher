@@ -1285,7 +1285,7 @@ ${coverHeadlineBlock}
       html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
       #root { position: absolute; inset: 0; width: ${TARGET.width}px; height: ${TARGET.height}px; overflow: hidden; background: #000; font-family: "Inter", "Arial Black", "Helvetica Neue", Arial, sans-serif; }
       .brand {
-        position: absolute; left: 64px; top: 210px; z-index: 100;
+        position: absolute; left: 40px; top: 56px; z-index: 100;
         width: 360px; height: auto; display: block;
         padding: 12px 16px 11px;
         background: rgba(255,255,255,0.94);

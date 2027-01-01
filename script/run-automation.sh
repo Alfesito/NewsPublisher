@@ -158,9 +158,13 @@ fi
 
 # Por defecto procesa 1 vídeo por ejecución (FIFO). Se puede sobreescribir con --limit N.
 HAS_LIMIT=false
+HAS_EXPORT=false
+HAS_PUBLISH=false
 if [[ ${#PASS_ARGS[@]} -gt 0 ]]; then
   for arg in "${PASS_ARGS[@]}"; do
     if [[ "$arg" == "--limit" ]]; then HAS_LIMIT=true; break; fi
+    if [[ "$arg" == "--export" ]]; then HAS_EXPORT=true; fi
+    if [[ "$arg" == "--publish" ]]; then HAS_PUBLISH=true; fi
   done
 fi
 RUN_ARGS=()
@@ -169,6 +173,13 @@ if [[ ${#PASS_ARGS[@]} -gt 0 ]]; then
 fi
 if [[ "$HAS_LIMIT" == false ]]; then
   RUN_ARGS=("--limit" "1" ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
+fi
+# Por defecto exporta y publica (destinos según config: YouTube/Facebook/TikTok) con aprobaciones explícitas.
+if [[ "$HAS_EXPORT" == false ]]; then
+  RUN_ARGS+=("--export" "--approve-video" "APROBAR VIDEO")
+fi
+if [[ "$HAS_PUBLISH" == false ]]; then
+  RUN_ARGS+=("--publish" "--approve-upload" "APROBAR UPLOAD")
 fi
 
 run_once() {

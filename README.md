@@ -244,7 +244,7 @@ El trigger detecta vídeos nuevos en los canales configurados, filtra por títul
 - Los comandos no sobrescriben cambios manuales salvo `--force`.
 - La EDL (`edit-decision-list.json`) es la fuente de verdad editorial.
 - La exportación final exige aprobación explícita: `APROBAR VIDEO`.
-- La subida/publicación (YouTube/Facebook/Instagram) exige aprobación explícita: `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: el comando publica.
+- La subida/publicación (YouTube/Facebook/Instagram/TikTok) exige aprobación explícita: `APROBAR UPLOAD`. Por defecto queda no pública/borrador cuando la plataforma lo soporta (`private` en YouTube, `DRAFT` en Facebook). Instagram no soporta borrador por API: el comando publica. TikTok (app no auditada) se sube al **inbox/borrador** y se publica manualmente en la app (semiautomático).
 
 ## Pruebas
 
