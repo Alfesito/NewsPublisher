@@ -174,7 +174,8 @@ fi
 if [[ "$HAS_LIMIT" == false ]]; then
   RUN_ARGS=("--limit" "1" ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 fi
-# Por defecto exporta y publica (destinos según config: YouTube/Facebook/TikTok) con aprobaciones explícitas.
+# Por defecto exporta y publica (destinos según config: YouTube/Facebook/TikTok/Instagram) con aprobaciones explícitas.
+# Nota: Instagram no soporta borrador por API; se publica manteniendo título/descripción/tags (caption compuesta).
 if [[ "$HAS_EXPORT" == false ]]; then
   RUN_ARGS+=("--export" "--approve-video" "APROBAR VIDEO")
 fi

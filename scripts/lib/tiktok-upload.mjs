@@ -8,6 +8,8 @@ import { ensureDir, exists, nowIso, readJson, writeJson } from "./reel-utils.mjs
 const AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
 const TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const INBOX_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/";
+const DIRECT_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/video/init/";
+const CREATOR_INFO_URL = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/";
 const DEFAULT_SCOPES = ["user.info.basic", "video.upload"];
 const DEFAULT_REDIRECT_URI = "http://127.0.0.1:53262/callback/";
 const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
@@ -315,14 +317,45 @@ async function authorizeWithLocalServer({ clientKey, clientSecret, scopes, confi
   return withExpiry(token);
 }
 
-export async function getAuthorizedTikTokToken({ configPath, tokenPath }) {
+function scopesForTikTokMode(mode, cfgScopes) {
+  const normalized = normalizeTikTokMode(mode);
+  const explicit = Array.isArray(cfgScopes) && cfgScopes.length
+    ? cfgScopes.map((s) => String(s).trim()).filter(Boolean)
+    : [];
+  // Si el usuario configuró scopes explícitos, respétalos y solo añade el requerido por el modo.
+  const set = new Set(explicit.length ? explicit : ["user.info.basic"]);
+  set.add("user.info.basic");
+  if (normalized === "direct") {
+    set.add("video.publish");
+    // No forzar video.upload en modo directo (puede provocar re-auth innecesaria).
+  } else {
+    set.add("video.upload");
+  }
+  return Array.from(set);
+}
+
+export async function getAuthorizedTikTokToken({ configPath, tokenPath, mode = "inbox", scopes } = {}) {
   const cfg = loadTikTokConfig({ configPath });
   const resolvedTokenPath = tokenPath || defaultTokenPath(cfg.configPath || configPath);
+  const wantedScopes = Array.isArray(scopes) && scopes.length ? scopes : scopesForTikTokMode(mode, cfg.scopes);
+
+  const needsScope = (token) => {
+    const scopeStr = String(token?.scope || token?.granted_scopes || "").trim();
+    if (!scopeStr) return false; // desconocido: no forzar
+    const granted = new Set(scopeStr.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean));
+    return wantedScopes.some((s) => !granted.has(s));
+  };
 
   if (exists(resolvedTokenPath)) {
     const saved = readJson(resolvedTokenPath, null) || {};
     let token = withExpiry(saved);
-    if (token.access_token && !isTokenExpired(token)) return { token, cfg, tokenPath: resolvedTokenPath };
+    if (token.access_token && !isTokenExpired(token) && !needsScope(token)) {
+      return { token, cfg, tokenPath: resolvedTokenPath, scopes: wantedScopes };
+    }
+    if (token.access_token && !isTokenExpired(token) && needsScope(token)) {
+      console.warn(`El token TikTok guardado no incluye scopes requeridos (${wantedScopes.join(", ")}). Se iniciará nueva autorización.`);
+      token = {};
+    }
 
     if (token.refresh_token) {
       try {
@@ -332,7 +365,7 @@ export async function getAuthorizedTikTokToken({ configPath, tokenPath }) {
           refreshToken: token.refresh_token,
         }));
         saveTokens(resolvedTokenPath, { ...token, ...refreshed });
-        return { token: { ...token, ...refreshed }, cfg, tokenPath: resolvedTokenPath };
+        return { token: { ...token, ...refreshed }, cfg, tokenPath: resolvedTokenPath, scopes: wantedScopes };
       } catch (err) {
         console.warn(`No se pudo refrescar el token de TikTok (${err.message}). Se iniciará una nueva autorización.`);
       }
@@ -342,11 +375,11 @@ export async function getAuthorizedTikTokToken({ configPath, tokenPath }) {
   const token = await authorizeWithLocalServer({
     clientKey: cfg.clientKey,
     clientSecret: cfg.clientSecret,
-    scopes: cfg.scopes && cfg.scopes.length ? cfg.scopes : DEFAULT_SCOPES,
+    scopes: wantedScopes,
     configuredRedirectUri: cfg.redirectUri,
   });
   saveTokens(resolvedTokenPath, token);
-  return { token, cfg, tokenPath: resolvedTokenPath };
+  return { token, cfg, tokenPath: resolvedTokenPath, scopes: wantedScopes };
 }
 
 function defaultTokenPath(configPath) {
@@ -368,6 +401,135 @@ function tiktokApiError(prefix, payload, status) {
   }
   const snippet = typeof payload?.text === "string" ? payload.text.trim().slice(0, 500) : "";
   return new Error(`${prefix}: HTTP ${status}${snippet ? ` - ${snippet}` : ""}`);
+}
+
+export function normalizeTikTokMode(mode) {
+  const raw = String(mode || "inbox").trim().toLowerCase();
+  if (!raw || raw === "inbox" || raw === "draft" || raw === "upload") return "inbox";
+  if (raw === "direct" || raw === "publish" || raw === "direct_post" || raw === "direct-post") return "direct";
+  throw new Error(`Modo TikTok inválido: "${mode}". Usa inbox|direct.`);
+}
+
+export function normalizeTikTokPrivacyLevel(value) {
+  const raw = String(value || "").trim().toUpperCase();
+  if (!raw) return "";
+  const allowed = new Set([
+    "PUBLIC_TO_EVERYONE",
+    "MUTUAL_FOLLOW_FRIENDS",
+    "FOLLOWER_OF_CREATOR",
+    "SELF_ONLY",
+  ]);
+  if (!allowed.has(raw)) {
+    throw new Error(`privacy_level inválido: "${value}". Usa ${Array.from(allowed).join("|")}.`);
+  }
+  return raw;
+}
+
+export function pickTikTokPrivacyLevel(requested, creatorInfo) {
+  const options = Array.isArray(creatorInfo?.privacy_level_options)
+    ? creatorInfo.privacy_level_options.map((v) => String(v).trim().toUpperCase()).filter(Boolean)
+    : [];
+  const normalizedRequested = normalizeTikTokPrivacyLevel(requested);
+  if (normalizedRequested) {
+    if (options.length && !options.includes(normalizedRequested)) {
+      throw new Error(
+        `privacy_level "${normalizedRequested}" no permitido para este creador. Opciones permitidas: ${options.join(", ") || "(ninguna)"}.`,
+      );
+    }
+    return normalizedRequested;
+  }
+  if (options.includes("SELF_ONLY")) return "SELF_ONLY";
+  if (options.length) return options[0];
+  // Fallback conservador si creator_info no devolvió opciones.
+  return "SELF_ONLY";
+}
+
+function normalizeBooleanOption(value, name) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "boolean") return value;
+  const raw = String(value).trim().toLowerCase();
+  if (["1", "true", "yes", "si", "sí"].includes(raw)) return true;
+  if (["0", "false", "no"].includes(raw)) return false;
+  throw new Error(`Valor inválido para ${name}: "${value}". Usa true|false.`);
+}
+
+export function buildTikTokPostInfo({
+  caption = "",
+  privacyLevel,
+  disableComment,
+  disableDuet,
+  disableStitch,
+  videoCoverTimestampMs,
+  brandContentToggle,
+  brandOrganicToggle,
+  isAigc,
+} = {}) {
+  const postInfo = {
+    privacy_level: normalizeTikTokPrivacyLevel(privacyLevel),
+  };
+  if (!postInfo.privacy_level) throw new Error("privacy_level es obligatorio para TikTok Direct Post.");
+
+  const title = String(caption || "").trim();
+  if (title) postInfo.title = title.slice(0, 2200);
+
+  const dComment = normalizeBooleanOption(disableComment, "disable_comment");
+  const dDuet = normalizeBooleanOption(disableDuet, "disable_duet");
+  const dStitch = normalizeBooleanOption(disableStitch, "disable_stitch");
+  const aigc = normalizeBooleanOption(isAigc, "is_aigc");
+  const brandContent = normalizeBooleanOption(brandContentToggle, "brand_content_toggle");
+  const brandOrganic = normalizeBooleanOption(brandOrganicToggle, "brand_organic_toggle");
+
+  if (dComment !== undefined) postInfo.disable_comment = dComment;
+  if (dDuet !== undefined) postInfo.disable_duet = dDuet;
+  if (dStitch !== undefined) postInfo.disable_stitch = dStitch;
+  if (aigc !== undefined) postInfo.is_aigc = aigc;
+  if (brandContent !== undefined) postInfo.brand_content_toggle = brandContent;
+  if (brandOrganic !== undefined) postInfo.brand_organic_toggle = brandOrganic;
+
+  if (videoCoverTimestampMs !== undefined && videoCoverTimestampMs !== null && String(videoCoverTimestampMs).trim() !== "") {
+    const ms = Number(videoCoverTimestampMs);
+    if (!Number.isFinite(ms) || ms < 0) throw new Error(`video_cover_timestamp_ms inválido: "${videoCoverTimestampMs}"`);
+    postInfo.video_cover_timestamp_ms = Math.round(ms);
+  }
+
+  // TikTok rule: branded content cannot be private.
+  if (postInfo.brand_content_toggle && postInfo.privacy_level === "SELF_ONLY") {
+    throw new Error("TikTok no permite brand_content_toggle con privacy_level SELF_ONLY.");
+  }
+
+  return postInfo;
+}
+
+export async function queryTikTokCreatorInfo({ accessToken, fetchImpl = fetch } = {}) {
+  if (!accessToken) throw new Error("Falta accessToken para consultar creator_info de TikTok.");
+  const res = await fetchImpl(CREATOR_INFO_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+    },
+    body: "",
+  });
+  const payload = await readJsonResponse(res);
+  const err = payload?.data?.error || payload?.error;
+  const code = err?.code || payload?.data?.code;
+  if (!res.ok || (code && code !== "ok")) {
+    throw tiktokApiError("TikTok creator_info falló", payload, res.status);
+  }
+  const data = payload?.data?.data || payload?.data || {};
+  return {
+    creatorAvatarUrl: data.creator_avatar_url || null,
+    creatorUsername: data.creator_username || null,
+    creatorNickname: data.creator_nickname || null,
+    privacyLevelOptions: Array.isArray(data.privacy_level_options) ? data.privacy_level_options : [],
+    commentDisabled: Boolean(data.comment_disabled),
+    duetDisabled: Boolean(data.duet_disabled),
+    stitchDisabled: Boolean(data.stitch_disabled),
+    maxVideoPostDurationSec: Number.isFinite(Number(data.max_video_post_duration_sec))
+      ? Number(data.max_video_post_duration_sec)
+      : null,
+    raw: data,
+  };
 }
 
 export function planTikTokChunks(totalSize) {
@@ -418,11 +580,20 @@ async function tiktokFetchJson(url, { method = "GET", headers = {}, body } = {})
   return { res, payload, data: payload.data ?? null };
 }
 
-export async function uploadVideoToTikTokInbox({
+export async function uploadVideoToTikTok({
   configPath,
   tokenPath,
   filePath,
   caption = "",
+  mode = "inbox",
+  privacyLevel,
+  disableComment,
+  disableDuet,
+  disableStitch,
+  videoCoverTimestampMs,
+  brandContentToggle,
+  brandOrganicToggle,
+  isAigc,
   onProgress,
   fetchImpl = fetch,
 }) {
@@ -430,11 +601,46 @@ export async function uploadVideoToTikTokInbox({
   const stat = fs.statSync(filePath);
   if (!stat.isFile() || stat.size === 0) throw new Error(`Archivo de vídeo inválido: ${filePath}`);
 
-  const { token, cfg, tokenPath: resolvedTokenPath } = await getAuthorizedTikTokToken({ configPath, tokenPath });
+  const resolvedMode = normalizeTikTokMode(mode);
+  const { token, cfg, tokenPath: resolvedTokenPath } = await getAuthorizedTikTokToken({ configPath, tokenPath, mode: resolvedMode });
   const total = stat.size;
   const plan = planTikTokChunks(total);
 
   if (typeof onProgress === "function") onProgress({ phase: "init", loaded: 0, total });
+
+  let creatorInfo = null;
+  let postInfo = null;
+  let initUrl = INBOX_INIT_URL;
+  let scopeHint = "video.upload";
+
+  if (resolvedMode === "direct") {
+    initUrl = DIRECT_INIT_URL;
+    scopeHint = "video.publish";
+    if (typeof onProgress === "function") onProgress({ phase: "creator_info", loaded: 0, total });
+    creatorInfo = await queryTikTokCreatorInfo({ accessToken: token.access_token, fetchImpl });
+    const selectedPrivacy = pickTikTokPrivacyLevel(privacyLevel, creatorInfo);
+    postInfo = buildTikTokPostInfo({
+      caption,
+      privacyLevel: selectedPrivacy,
+      disableComment,
+      disableDuet,
+      disableStitch,
+      videoCoverTimestampMs,
+      brandContentToggle,
+      brandOrganicToggle,
+      isAigc,
+    });
+
+    // Respeta ajustes del creador cuando la API los reporta.
+    if (creatorInfo.commentDisabled) postInfo.disable_comment = true;
+    if (creatorInfo.duetDisabled) postInfo.disable_duet = true;
+    if (creatorInfo.stitchDisabled) postInfo.disable_stitch = true;
+
+    if (creatorInfo.maxVideoPostDurationSec && Number.isFinite(creatorInfo.maxVideoPostDurationSec)) {
+      // No conocemos la duración exacta aquí sin ffprobe; el caller/CLI puede validar antes.
+      // Guardamos el límite en el resultado para trazabilidad.
+    }
+  }
 
   const initBody = {
     source_info: {
@@ -444,10 +650,9 @@ export async function uploadVideoToTikTokInbox({
       total_chunk_count: plan.totalChunkCount,
     },
   };
-  // Caption no forma parte del inbox video init según docs actuales; se ignora de forma segura.
-  void caption;
+  if (postInfo) initBody.post_info = postInfo;
 
-  const initRes = await fetchImpl(INBOX_INIT_URL, {
+  const initRes = await fetchImpl(initUrl, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token.access_token}`,
@@ -462,12 +667,12 @@ export async function uploadVideoToTikTokInbox({
     // Si token expiró/invalidado, dar pista clara
     if (initRes.status === 401 || initCode === "access_token_invalid" || initCode === "scope_not_authorized") {
       throw tiktokApiError(
-        `TikTok init falló (revisa autorización/scopes video.upload). token=${path.relative(process.cwd(), resolvedTokenPath)}`,
+        `TikTok init falló (revisa autorización/scopes ${scopeHint}). token=${path.relative(process.cwd(), resolvedTokenPath)}`,
         initPayload,
         initRes.status,
       );
     }
-    throw tiktokApiError("TikTok inbox init falló", initPayload, initRes.status);
+    throw tiktokApiError(`TikTok ${resolvedMode} init falló`, initPayload, initRes.status);
   }
 
   const publishId = initPayload.data?.data?.publish_id || initPayload.data?.publish_id;
@@ -513,20 +718,38 @@ export async function uploadVideoToTikTokInbox({
     }
   }
 
+  const captionSent = postInfo?.title || (resolvedMode === "direct" ? String(caption || "").trim().slice(0, 2200) : "");
   return {
     platform: "tiktok",
-    mode: "inbox",
+    mode: resolvedMode,
     publishId: String(publishId),
     uploadUrlHost: (() => { try { return new URL(uploadUrl).host; } catch { return null; } })(),
-    status: "uploaded_to_inbox",
+    status: resolvedMode === "direct" ? "submitted_for_publish" : "uploaded_to_inbox",
     uploadedAt: nowIso(),
     configPath: cfg.configPath,
     tokenPath: resolvedTokenPath,
     videoSize: total,
     chunkSize: plan.chunkSize,
     totalChunkCount: plan.totalChunkCount,
-    note: "Vídeo subido al inbox de TikTok. Abre la app de TikTok para revisar/publicar (app no auditada / flujo semiautomático).",
+    caption: String(caption || ""),
+    captionSent,
+    privacyLevel: postInfo?.privacy_level || null,
+    creatorInfo: creatorInfo ? {
+      username: creatorInfo.creatorUsername,
+      nickname: creatorInfo.creatorNickname,
+      privacyLevelOptions: creatorInfo.privacyLevelOptions,
+      maxVideoPostDurationSec: creatorInfo.maxVideoPostDurationSec,
+    } : null,
+    postInfo: postInfo || null,
+    note: resolvedMode === "direct"
+      ? "Vídeo enviado a TikTok por Direct Post. Si la app no está auditada, TikTok puede restringir la visibilidad (p. ej. privada). Revisa el estado en TikTok."
+      : "Vídeo subido al inbox de TikTok. Abre la app de TikTok para revisar/publicar (app no auditada / flujo semiautomático).",
   };
+}
+
+// Compatibilidad: nombre anterior.
+export async function uploadVideoToTikTokInbox(options = {}) {
+  return uploadVideoToTikTok({ ...options, mode: "inbox" });
 }
 
 export function buildTikTokReceipt({ result, slug, filePath, configPath, tokenPath, rootDir }) {

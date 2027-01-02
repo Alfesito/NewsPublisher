@@ -9,7 +9,8 @@
   "publishTargets": [
     "youtube",
     "facebook",
-    "tiktok"
+    "tiktok",
+    "instagram"
   ],
   "channels": [
     {

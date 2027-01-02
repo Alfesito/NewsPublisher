@@ -47,6 +47,7 @@ import {
   buildTikTokReceipt,
   loadTikTokConfig,
   saveTikTokReceipt,
+  uploadVideoToTikTok,
   uploadVideoToTikTokInbox,
 } from "./lib/tiktok-upload.mjs";
 import {
@@ -98,7 +99,7 @@ function usage() {
   node scripts/reel.mjs upload --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--tags "a,b"] [--privacy private|unlisted|public] [--category-id 25]
   node scripts/reel.mjs upload-facebook --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--title "..."] [--description "..."] [--state DRAFT|PUBLISHED|SCHEDULED] [--page-config secrets/facebook/page.json]
   node scripts/reel.mjs upload-instagram --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--share-to-feed] [--account-config secrets/instagram/account.json]
-  node scripts/reel.mjs upload-tiktok --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--account-config secrets/tictoc/credentials.json]
+  node scripts/reel.mjs upload-tiktok --slug <slug> --approve "APROBAR UPLOAD" [--file ruta.mp4] [--caption "..."] [--mode inbox|direct] [--privacy-level SELF_ONLY|PUBLIC_TO_EVERYONE|MUTUAL_FOLLOW_FRIENDS|FOLLOWER_OF_CREATOR] [--account-config secrets/tictoc/credentials.json]
 
 Notas:
 - Solo se aceptan fuentes proporcionadas manualmente.
@@ -112,7 +113,7 @@ Notas:
 - upload sube a YouTube con OAuth (client_secret.json local). Privacidad por defecto: private (borrador). Requiere aprobación explícita.
 - upload-facebook sube un Reel a una Página de Facebook (Graph API). Estado por defecto: DRAFT (borrador). Requiere aprobación explícita.
 - upload-instagram publica un Reel en una cuenta profesional de Instagram (Graph API). No hay borrador por API; requiere aprobación explícita.
-- upload-tiktok sube un vídeo al inbox/borrador de TikTok (Content Posting API, modo semiautomático). Requiere aprobación explícita; debes publicar/terminar en la app de TikTok.`);
+- upload-tiktok sube a TikTok (Content Posting API). Modo por defecto: inbox (borrador, semiautomático; debes publicar/pegar caption en la app). --mode direct envía caption/hashtags por API (post_info.title) vía Direct Post (requiere scope video.publish/app auditada para público; apps no auditadas pueden quedar privadas). Requiere aprobación explícita.`);
 }
 
 function run(cmd, args, opts = {}) {
@@ -780,46 +781,111 @@ function translateTextsToSpanish(texts, fromLang = "en") {
   if (!Array.isArray(texts) || texts.length === 0) return null;
   const src = String(fromLang || "auto").toLowerCase();
   const from = (src === "auto" || !src) ? "auto" : src;
-  // 1) Ollama local (si hay modelo instalado)
+  const clean = texts.map((t) => String(t || "").trim());
+
+  const isValid = (arr) => Array.isArray(arr) && arr.length === clean.length && arr.every((x) => typeof x === "string" && x.trim());
+  const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+  const sleepMs = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
+
+  // 1) Ollama local (si hay modelo instalado) — por lotes para no romper con prompts grandes
   try {
     const models = run("bash", ["-lc", "ollama list 2>/dev/null | awk 'NR>1{print $1; exit}'"]);
     const model = (models.stdout || "").trim();
     if (models.status === 0 && model) {
-      const prompt = "Traduce al español fielmente, manteniendo sentido y nombres propios. Devuelve SOLO un JSON array de strings, mismo orden y cantidad. Texto origen (" + from + "):\n" + JSON.stringify(texts);
-      const res = run("ollama", ["run", model, prompt], { stdio: "pipe" });
-      if (res.status === 0) {
-        const out = (res.stdout || "").trim();
-        const m = out.match(/\[[\s\S]*\]/);
-        if (m) {
-          const arr = JSON.parse(m[0]);
-          if (Array.isArray(arr) && arr.length === texts.length && arr.every((x) => typeof x === "string" && x.trim())) return arr.map((x)=>x.trim());
+      const batches = chunk(clean, 20);
+      const merged = [];
+      let ok = true;
+      for (let bi = 0; bi < batches.length; bi++) {
+        const batch = batches[bi];
+        let batchOk = false;
+        for (let attempt = 1; attempt <= 2 && !batchOk; attempt++) {
+          try {
+            const prompt = "Traduce al español fielmente, manteniendo sentido y nombres propios. Devuelve SOLO un JSON array de strings, mismo orden y cantidad. Texto origen (" + from + "):\n" + JSON.stringify(batch);
+            const res = run("ollama", ["run", model, prompt], { stdio: "pipe" });
+            if (res.status === 0) {
+              const out = (res.stdout || "").trim();
+              const m = out.match(/\[[\s\S]*\]/);
+              if (m) {
+                const arr = JSON.parse(m[0]);
+                if (Array.isArray(arr) && arr.length === batch.length && arr.every((x) => typeof x === "string" && x.trim())) {
+                  merged.push(...arr.map((x) => x.trim()));
+                  batchOk = true;
+                }
+              }
+            }
+          } catch {}
+          if (!batchOk && attempt < 2) sleepMs(400);
         }
+        if (!batchOk) { ok = false; break; }
+        if (batches.length > 1) console.log(`[translate] ollama lote ${bi + 1}/${batches.length} OK`);
       }
+      if (ok && isValid(merged)) return merged;
+      if (model) console.warn("[translate] ollama no pudo traducir todos los lotes; se intenta fallback.");
     }
-  } catch {}
-  // 2) Fallback: python urllib + Google translate endpoint (best effort)
-  try {
-    const py = `
-import json, sys, urllib.parse, urllib.request
+  } catch (e) {
+    console.warn(`[translate] fallback ollama no disponible: ${e?.message || e}`);
+  }
+
+  // 2) Fallback: python urllib + Google translate endpoint (best effort), por lotes y con reintentos.
+  const batches = chunk(clean, 15);
+  const merged = [];
+  for (let bi = 0; bi < batches.length; bi++) {
+    const batch = batches[bi];
+    let batchOut = null;
+    for (let attempt = 1; attempt <= 3 && !batchOut; attempt++) {
+      try {
+        const py = `
+import json, sys, time, urllib.parse, urllib.request
 from_lang = sys.argv[1]
 texts = json.loads(sys.argv[2])
 out = []
 for t in texts:
-    q = urllib.parse.quote(t)
-    url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl={urllib.parse.quote(from_lang)}&tl=es&dt=t&q={q}"
-    req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    out.append("".join(part[0] for part in (data[0] or []) if part and part[0]))
+    last = None
+    for attempt in range(3):
+        try:
+            q = urllib.parse.quote(t)
+            url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl={urllib.parse.quote(from_lang)}&tl=es&dt=t&q={q}"
+            req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            translated = "".join(part[0] for part in (data[0] or []) if part and part[0]).strip()
+            if not translated:
+                raise ValueError("empty translation")
+            out.append(translated)
+            last = None
+            break
+        except Exception as e:
+            last = str(e)
+            time.sleep(0.4 * attempt)
+    if last is not None:
+        raise RuntimeError(last)
 print(json.dumps(out, ensure_ascii=False))
 `;
-    const res = run("python3", ["-c", py, from, JSON.stringify(texts)], { stdio: "pipe" });
-    if (res.status === 0) {
-      const arr = JSON.parse((res.stdout || "").trim());
-      if (Array.isArray(arr) && arr.length === texts.length && arr.every((x) => typeof x === "string" && x.trim())) return arr.map((x)=>x.trim());
+        const res = run("python3", ["-c", py, from, JSON.stringify(batch)], { stdio: "pipe" });
+        if (res.status === 0) {
+          const arr = JSON.parse((res.stdout || "").trim());
+          if (Array.isArray(arr) && arr.length === batch.length && arr.every((x) => typeof x === "string" && x.trim())) {
+            batchOut = arr.map((x) => x.trim());
+          } else {
+            console.warn(`[translate] lote ${bi + 1}/${batches.length} intento ${attempt}: respuesta inválida`);
+          }
+        } else {
+          const detail = String(res.stderr || res.stdout || "").trim().slice(-300);
+          console.warn(`[translate] lote ${bi + 1}/${batches.length} intento ${attempt} falló${detail ? `: ${detail}` : ""}`);
+        }
+      } catch (e) {
+        console.warn(`[translate] lote ${bi + 1}/${batches.length} intento ${attempt} excepción: ${e?.message || e}`);
+      }
+      if (!batchOut && attempt < 3) sleepMs(500 * attempt);
     }
-  } catch {}
-  return null;
+    if (!batchOut) {
+      console.warn(`[translate] No se pudo traducir el lote ${bi + 1}/${batches.length} (${batch.length} cues).`);
+      return null;
+    }
+    merged.push(...batchOut);
+    if (batches.length > 1) console.log(`[translate] google lote ${bi + 1}/${batches.length} OK`);
+  }
+  return isValid(merged) ? merged : null;
 }
 
 function looksSpanishText(text) {
@@ -905,9 +971,11 @@ function ensureSpanishCaptions(captions, { analysis = null, transcript = null, f
 
   // Si ya está en español de forma consistente, solo normalizar.
   if (!clearlyNonSpanish) {
-    const changed = captions.language !== "es" || captions.sourceLanguage !== (srcLang || captions.sourceLanguage || "es");
+    const changed = captions.language !== "es" || captions.sourceLanguage !== (srcLang || captions.sourceLanguage || "es") || Boolean(captions.translationPending);
     next.sourceLanguage = srcLang || captions.sourceLanguage || "es";
     next.language = "es";
+    next.translationPending = false;
+    next.blockedReason = null;
     return { captions: next, changed, translated: false, blockedReason: null };
   }
 
@@ -918,7 +986,9 @@ function ensureSpanishCaptions(captions, { analysis = null, transcript = null, f
   if (alreadyTranslated) {
     next.sourceLanguage = (mislabeledAsSpanish ? (detectLanguageFromText(items.map((it)=>it.sourceText||"").join(" ")) || srcLang || "auto") : (srcLang || "auto"));
     next.language = "es";
-    return { captions: next, changed: captions.language !== "es", translated: false, blockedReason: null };
+    next.translationPending = false;
+    next.blockedReason = null;
+    return { captions: next, changed: captions.language !== "es" || Boolean(captions.translationPending), translated: false, blockedReason: null };
   }
 
   const realSourceLang = mislabeledAsSpanish
@@ -931,8 +1001,17 @@ function ensureSpanishCaptions(captions, { analysis = null, transcript = null, f
     next.sourceLanguage = realSourceLang;
     next.language = "es";
     next.needsReview = true;
-    next.note = `Traducción automática fallida (${realSourceLang} -> es). Requiere traducción manual antes de exportar.`;
-    return { captions: next, changed: true, translated: false, blockedReason: `No se pudieron traducir automáticamente los subtítulos (${realSourceLang} -> es).` };
+    next.translationPending = true;
+    next.blockedReason = `No se pudieron traducir automáticamente los subtítulos (${realSourceLang} -> es).`;
+    next.note = `Traducción automática fallida (${realSourceLang} -> es). Conserva sourceText original; requiere traducción/revisión manual antes de exportar.`;
+    // Mantener texto original como borrador visible (marcado pendiente). No se debe publicar sin revisión.
+    for (const it of items) {
+      if (!it.sourceText) it.sourceText = String(it.text || "").trim();
+      it.needsReview = true;
+      it.translationPending = true;
+    }
+    next.items = items;
+    return { captions: next, changed: true, translated: false, blockedReason: next.blockedReason };
   }
 
   for (let i = 0; i < items.length; i++) {
@@ -950,6 +1029,8 @@ function ensureSpanishCaptions(captions, { analysis = null, transcript = null, f
   next.sourceLanguage = realSourceLang;
   next.language = "es";
   next.needsReview = true;
+  next.translationPending = false;
+  next.blockedReason = null;
   next.translatedAt = nowIso();
   next.note = `Traducción automática al español desde ${realSourceLang}. IMPORTANTE: revisa fidelidad/sentido antes de exportar. sourceText conserva el original.`;
   console.log(`Subtítulos traducidos automáticamente a español (${items.length} cues).`);
@@ -1308,13 +1389,14 @@ function cmdCompose(args) {
   }
 
   // Regla de proyecto: subtítulos siempre en español. Si el origen no es ES, traducir y persistir.
-  if (captions?.enabled) {
+  let captionsBlockedReason = null;
+  const captionsDisabled = captions && (captions.enabled === false || (String(captions.mode || "") === "none" && Array.isArray(captions.items) && captions.items.length === 0));
+  if (captions && !captionsDisabled) {
     const ensured = ensureSpanishCaptions(captions, { analysis, transcript: transcriptWords, contextLabel: p.captionsJson });
     captions = ensured.captions;
-    if (ensured.blockedReason) {
-      throw new Error(`Subtítulos no válidos para exportación/composición (${slug}): ${ensured.blockedReason}`);
-    }
-    // Persistir captions normalizados/traducidos (artefacto editable)
+    captionsBlockedReason = ensured.blockedReason || null;
+    // Persistir captions normalizados/traducidos (artefacto editable) SIEMPRE, incluso si hay bloqueo,
+    // para que el caso sea recuperable (no dead-end sin archivo).
     const captionsDoc = {
       version: 1,
       slug,
@@ -1327,6 +1409,8 @@ function cmdCompose(args) {
       style: captions.style || "viral-reveal",
       headlineSeconds: Number(captions.headlineSeconds || 3),
       needsReview: Boolean(captions.needsReview),
+      translationPending: Boolean(captions.translationPending) || Boolean(captionsBlockedReason),
+      blockedReason: captionsBlockedReason || captions.blockedReason || null,
       note: captions.note || "Subtítulos en español. Revisa fidelidad si fueron traducidos automáticamente.",
       items: Array.isArray(captions.items) ? captions.items : [],
     };
@@ -1343,12 +1427,18 @@ function cmdCompose(args) {
           style: captionsDoc.style,
           headlineSeconds: captionsDoc.headlineSeconds,
           needsReview: captionsDoc.needsReview,
+          translationPending: captionsDoc.translationPending,
+          blockedReason: captionsDoc.blockedReason,
           items: captionsDoc.items,
         };
         writeJson(p.edlJson, edl2);
       } catch {}
     }
     captions = captionsDoc;
+    if (captionsBlockedReason) {
+      console.warn(`Aviso (${slug}): ${captionsBlockedReason}`);
+      console.warn(`Se guardó ${p.captionsJson} para revisión manual. La exportación/publicación automática quedará bloqueada hasta resolver la traducción.`);
+    }
   }
 
   if (captions?.enabled && captions.needsReview) {
@@ -1913,9 +2003,11 @@ function exportOne(slug, approve) {
   // Regla de proyecto: subtítulos siempre en español antes de exportar.
   if (exists(p.captionsJson)) {
     const captions = normalizeCaptions(readJson(p.captionsJson));
+    const captionsDisabled = captions?.enabled === false || (String(captions?.mode || "") === "none" && Array.isArray(captions?.items) && captions.items.length === 0);
     const analysis = exists(p.analysisJson) ? readJson(p.analysisJson, {}) : {};
     const rawTranscript = exists(p.transcriptJson) ? readJson(p.transcriptJson) : null;
     const transcriptWords = (rawTranscript && !rawTranscript.error) ? normalizeTranscript(rawTranscript) : [];
+    if (!captionsDisabled) {
     const ensured = ensureSpanishCaptions(captions, { analysis, transcript: transcriptWords, contextLabel: p.captionsJson });
     const nextCaptions = ensured.captions;
     if (ensured.blockedReason) {
@@ -1947,6 +2039,9 @@ function exportOne(slug, approve) {
     const sampleText = (nextCaptions.items || []).slice(0, 12).map((it) => it.text || "").join(" ");
     if (!srcIsEs && !looksSpanishText(sampleText)) {
       throw new Error(`Exportación bloqueada (${slug}): los subtítulos no están en español. Revisa/traduce ${p.captionsJson}.`);
+    }
+    } else {
+      console.log(`[${slug}] Subtítulos desactivados explícitamente (sin subtítulos).`);
     }
   }
 
@@ -2518,7 +2613,6 @@ function buildUploadMetadata({ p, args }) {
       const q = String(primary.quote).trim();
       if (q) lines.push("", `"${q}"`);
     }
-    lines.push("", "Editado con El Panoramax.");
     // Descripción: pocos hashtags relevantes. Los tags completos se envían como metadata de YouTube.
     const hashtags = selectHashtagsForDescription(tags, { max: 6, brand: "El Panoramax" });
     if (hashtags.length) {
@@ -2783,24 +2877,43 @@ async function cmdUploadTikTok(args) {
   const meta = buildUploadMetadata({ p, args: { ...args, privacy: "private" } });
   const { title, description } = meta;
   const caption = args.caption ? String(args.caption).trim() : (meta.caption || description || title);
+  const mode = String(args.mode || "inbox").trim().toLowerCase() || "inbox";
 
   const configPath = path.resolve(String(args["account-config"] || path.join(ROOT, "secrets/tictoc/credentials.json")));
   const tokenPath = path.resolve(String(args["token"] || path.join(path.dirname(configPath), "token.json")));
   const cfg = loadTikTokConfig({ configPath });
 
-  console.log("Subiendo vídeo a TikTok (inbox/borrador, semiautomático)");
+  const isDirect = ["direct", "publish", "direct_post", "direct-post"].includes(mode);
+  console.log(isDirect
+    ? "Subiendo vídeo a TikTok (Direct Post)"
+    : "Subiendo vídeo a TikTok (inbox/borrador, semiautomático)");
   console.log(`- archivo: ${filePath}`);
-  console.log(`- caption: ${caption.slice(0, 120)}${caption.length > 120 ? "..." : ""}`);
+  console.log(`- modo: ${isDirect ? "direct" : "inbox"}`);
+  console.log(`- caption (${caption.length} chars): ${caption.slice(0, 120)}${caption.length > 120 ? "..." : ""}`);
   console.log(`- client_key: ${cfg.clientKey}`);
   console.log(`- config: ${path.relative(ROOT, cfg.configPath || configPath)}`);
   console.log(`- token: ${path.relative(ROOT, tokenPath)}`);
-  console.log("- nota: app no auditada => el vídeo se envía al inbox de TikTok y debes terminar/publicarlo manualmente en la app.");
+  if (isDirect) {
+    console.log("- nota: Direct Post envía caption/hashtags a TikTok (post_info.title). Requiere scope video.publish y app con Direct Post.");
+    console.log("- nota: si la app no está auditada, TikTok puede restringir la visibilidad (normalmente privada).");
+  } else {
+    console.log("- nota: modo inbox => TikTok no acepta caption por API; deberás pegarlo al publicar el borrador en la app.");
+  }
 
-  const result = await uploadVideoToTikTokInbox({
+  const result = await uploadVideoToTikTok({
     configPath,
     tokenPath,
     filePath,
     caption,
+    mode: isDirect ? "direct" : "inbox",
+    privacyLevel: args["privacy-level"] || args.privacyLevel || "",
+    disableComment: args["disable-comment"],
+    disableDuet: args["disable-duet"],
+    disableStitch: args["disable-stitch"],
+    videoCoverTimestampMs: args["video-cover-timestamp-ms"],
+    brandContentToggle: args["brand-content-toggle"],
+    brandOrganicToggle: args["brand-organic-toggle"],
+    isAigc: args["is-aigc"],
     onProgress: ({ loaded, total, phase, chunk, chunks }) => {
       if (!total) return;
       if (phase === "upload") {
@@ -2809,6 +2922,8 @@ async function cmdUploadTikTok(args) {
         process.stdout.write(`\r  progreso: ${pct}% (${(loaded / (1024 * 1024)).toFixed(1)}/${(total / (1024 * 1024)).toFixed(1)} MB)${chunkInfo}   `);
       } else if (phase === "init") {
         process.stdout.write("\r  iniciando subida en TikTok...   ");
+      } else if (phase === "creator_info") {
+        process.stdout.write("\r  consultando creator_info de TikTok...   ");
       }
     },
   });
@@ -2822,13 +2937,36 @@ async function cmdUploadTikTok(args) {
     tokenPath,
     rootDir: ROOT,
   });
+  // Guardar caption listo para copiar (útil en inbox y trazable en direct).
+  receipt.caption = caption;
+  receipt.captionFile = null;
   const receiptPath = saveTikTokReceipt({ publishedDir: p.published, receipt });
+  const captionPath = path.join(p.published, "upload-tiktok.caption.txt");
+  try {
+    ensureDir(p.published);
+    fs.writeFileSync(captionPath, caption + "\n", "utf8");
+    const updatedReceipt = { ...receipt, captionFile: path.relative(ROOT, captionPath) };
+    writeJson(receiptPath, updatedReceipt);
+  } catch {
+    // no bloquear la subida por fallo al guardar caption auxiliar
+  }
 
-  console.log("Subida a inbox completada.");
+  console.log(isDirect ? "Subida/publicación enviada a TikTok (Direct Post)." : "Subida a inbox completada.");
   console.log(`- publish_id: ${result.publishId}`);
   console.log(`- estado: ${result.status}`);
+  if (result.privacyLevel) console.log(`- privacy_level: ${result.privacyLevel}`);
+  if (result.creatorInfo?.username) console.log(`- creator: @${result.creatorInfo.username}${result.creatorInfo.nickname ? ` (${result.creatorInfo.nickname})` : ""}`);
   console.log(`- recibo: ${receiptPath}`);
-  console.log("- siguiente paso: abre TikTok (notificaciones/inbox) y publica el borrador manualmente.");
+  console.log(`- caption guardado: ${path.relative(ROOT, captionPath)}`);
+  console.log("- caption (copiar/pegar):");
+  console.log("----- BEGIN TIKTOK CAPTION -----");
+  console.log(caption);
+  console.log("----- END TIKTOK CAPTION -----");
+  if (isDirect) {
+    console.log("- siguiente paso: revisa el estado/publicación en TikTok (Content Posting status).");
+  } else {
+    console.log("- siguiente paso: abre TikTok (notificaciones/inbox), pega el caption y publica el borrador manualmente.");
+  }
   return result;
 }
 function cmdExport(args) {

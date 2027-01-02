@@ -998,23 +998,23 @@ export async function processQueue(opts) {
       const differentNews = rematch.best && rematch.best.news.id !== news.id ? rematch.best : null;
 
       if (differentNews && differentNews.score > (item.score || 0) + 2) {
-        cleanupSlugArtifacts(item.slug, log);
-        markQueueItem(queue, item.videoId, { status: "needs_review", error: `La transcripción sugiere otra noticia: ${differentNews.tema}` });
+        // Conservar artefactos para revisión/rescate manual (no bloquear recuperación).
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: `La transcripción sugiere otra noticia: ${differentNews.tema}`, reason: "transcript-different-news" });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
         queueStore.save(queue); stateStore.save(state);
-        log.warn("Vídeo requiere revisión tras transcripción (carpetas limpiadas)", { slug: item.slug, suggested: differentNews.tema, score: differentNews.score });
-        results.push({ slug: item.slug, status: "needs_review" });
+        log.warn("Vídeo requiere revisión tras transcripción (se conservan carpetas para revisión manual)", { slug: item.slug, suggested: differentNews.tema, score: differentNews.score });
+        results.push({ slug: item.slug, status: "needs_review", reason: "transcript-different-news" });
         processed++;
         continue;
       }
 
       if (rematch.ambiguous) {
-        cleanupSlugArtifacts(item.slug, log);
-        markQueueItem(queue, item.videoId, { status: "needs_review", error: `Coincidencia ambigua tras transcripción: ${rematch.best?.tema || "?"}` });
+        // Conservar artefactos para revisión/rescate manual.
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: `Coincidencia ambigua tras transcripción: ${rematch.best?.tema || "?"}`, reason: "transcript-ambiguous" });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
         queueStore.save(queue); stateStore.save(state);
-        log.warn("Vídeo requiere revisión tras transcripción (ambigua, carpetas limpiadas)", { slug: item.slug, best: rematch.best?.tema, second: rematch.second?.tema, score: rematch.best?.score });
-        results.push({ slug: item.slug, status: "needs_review" });
+        log.warn("Vídeo requiere revisión tras transcripción (ambigua; se conservan carpetas para revisión manual)", { slug: item.slug, best: rematch.best?.tema, second: rematch.second?.tema, score: rematch.best?.score });
+        results.push({ slug: item.slug, status: "needs_review", reason: "transcript-ambiguous" });
         processed++;
         continue;
       }
@@ -1022,12 +1022,12 @@ export async function processQueue(opts) {
       if (!sameNews) {
         // No supera la evidencia mínima con la noticia esperada tras analizar/transcribir.
         const borderline = rematch.borderlineBest && rematch.borderlineBest.news.id === news.id ? rematch.borderlineBest : null;
-        cleanupSlugArtifacts(item.slug, log);
-        markQueueItem(queue, item.videoId, { status: "needs_review", error: borderline ? "Evidencia insuficiente tras transcripción" : "La transcripción no confirma la noticia asociada" });
+        // Conservar artefactos para revisión/rescate manual.
+        markQueueItem(queue, item.videoId, { status: "needs_review", error: borderline ? "Evidencia insuficiente tras transcripción" : "La transcripción no confirma la noticia asociada", reason: "transcript-insufficient-evidence" });
         if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
         queueStore.save(queue); stateStore.save(state);
-        log.warn("Vídeo requiere revisión tras transcripción (evidencia insuficiente, carpetas limpiadas)", { slug: item.slug, news: news.tema, borderlineScore: borderline?.score ?? null });
-        results.push({ slug: item.slug, status: "needs_review" });
+        log.warn("Vídeo requiere revisión tras transcripción (evidencia insuficiente; se conservan carpetas para revisión manual)", { slug: item.slug, news: news.tema, borderlineScore: borderline?.score ?? null });
+        results.push({ slug: item.slug, status: "needs_review", reason: "transcript-insufficient-evidence" });
         processed++;
         continue;
       }
@@ -1130,7 +1130,19 @@ export async function processQueue(opts) {
         }
         for (const s of finalSlugs) {
           log.info("Exportando vídeo", { slug: s, selectedFromSplit: splitParts.length > 1 ? true : false });
-          reelCmdOrThrow(["export", "--slug", s, "--approve", approveVideo]);
+          try {
+            reelCmdOrThrow(["export", "--slug", s, "--approve", approveVideo]);
+          } catch (err) {
+            const msg = err?.message || String(err);
+            // Si export tradujo/normalizó subtítulos, hay que recomponer y reintentar una vez.
+            if (/Los subtítulos se actualizaron .* Ejecuta compose de nuevo/i.test(msg)) {
+              log.info("Subtítulos actualizados durante export; recomponiendo y reintentando export", { slug: s });
+              reelCmdOrThrow(["compose", "--slug", s, "--force"]);
+              reelCmdOrThrow(["export", "--slug", s, "--approve", approveVideo]);
+            } else {
+              throw err;
+            }
+          }
           exported.push(s);
         }
       } else {
@@ -1226,10 +1238,33 @@ export async function processQueue(opts) {
         log.warn("Vídeo no disponible/bloqueado; se omite la cola", { slug: item.slug, videoId: item.videoId, reason, error: msg });
         results.push({ slug: item.slug, status: reason === "youtube-bot-check" ? "failed" : "ignored", reason, error: msg });
       } else {
-        markQueueItem(queue, item.videoId, { status: "failed", error: msg, failedAt: nowIso() });
-        if (state.videos[item.videoId]) state.videos[item.videoId].status = "failed";
-        log.error("Error procesando vídeo (se continúa la cola)", { slug: item.slug, videoId: item.videoId, error: msg });
-        results.push({ slug: item.slug, status: "failed", error: msg });
+        const captionPending = /No se pudieron traducir automáticamente los subtítulos|Subtítulos no válidos para exportación|traducción pendiente|translationPending/i.test(msg);
+        if (captionPending) {
+          // Recuperable: conservar artefactos y marcar para revisión/reintento manual o automático.
+          const pendingSlugMatch = msg.match(/(?:exportación\/composición|bloqueada)\s+\(([^)]+)\)/i);
+          const pendingSlug = pendingSlugMatch?.[1] || item.slug;
+          markQueueItem(queue, item.videoId, {
+            status: "needs_review",
+            reason: "captions-translation-pending",
+            pendingSlug,
+            error: msg,
+            failedAt: nowIso(),
+          });
+          if (state.videos[item.videoId]) state.videos[item.videoId].status = "needs_review";
+          log.warn("Vídeo requiere revisión: traducción de subtítulos pendiente (artefactos conservados)", {
+            slug: item.slug,
+            videoId: item.videoId,
+            pendingSlug,
+            error: msg,
+            recovery: `node scripts/reel.mjs captions --slug ${pendingSlug} --from en --force && node scripts/reel.mjs compose --slug ${pendingSlug} --force`,
+          });
+          results.push({ slug: item.slug, status: "needs_review", reason: "captions-translation-pending", pendingSlug, error: msg });
+        } else {
+          markQueueItem(queue, item.videoId, { status: "failed", error: msg, failedAt: nowIso() });
+          if (state.videos[item.videoId]) state.videos[item.videoId].status = "failed";
+          log.error("Error procesando vídeo (se continúa la cola)", { slug: item.slug, videoId: item.videoId, error: msg });
+          results.push({ slug: item.slug, status: "failed", error: msg });
+        }
       }
       queueStore.save(queue); stateStore.save(state);
       processed++;
